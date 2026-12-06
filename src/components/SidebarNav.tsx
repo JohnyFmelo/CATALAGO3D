@@ -241,7 +241,7 @@ export function SidebarNav({
 
         <div className="pt-2 mt-2 border-t border-zinc-200/80 dark:border-zinc-800/80">
           <a
-            href="https://www.instagram.com/johny.f.melo?utm_source=qr&gwpx=MWQzZWNyanZ6Ymhzbw=="
+            href="https://www.instagram.com/criar3destudio?utm_source=qr&jplx=MXBwN2g1a29taGJidA=="
             target="_blank"
             rel="noopener noreferrer"
             onClick={() => {
