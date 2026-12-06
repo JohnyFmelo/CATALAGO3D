@@ -115,9 +115,6 @@ export function SidebarNav({
           </button>
         )}
         <BrandLogo variant="full" />
-        <p className="mt-1.5 text-center text-[11px] font-medium tracking-wide text-zinc-500 dark:text-zinc-400">
-          Catálogo de itens
-        </p>
       </div>
 
       <nav
@@ -384,9 +381,6 @@ export function SidebarNav({
                 <h1 className="text-base font-bold tracking-tight text-zinc-900 dark:text-zinc-50 truncate">
                   Criar Studio 3D
                 </h1>
-                <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
-                  Catálogo de itens
-                </p>
               </div>
             </div>
 
