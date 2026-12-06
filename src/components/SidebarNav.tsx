@@ -1,10 +1,10 @@
 import {
+  Instagram,
   LogIn,
   LogOut,
   Menu,
   Moon,
   Package,
-  Pencil,
   Search,
   ShieldCheck,
   Sparkles,
@@ -17,6 +17,7 @@ import { useEffect, useRef, useState } from 'react';
 import { CategoryItem, NavSection } from '../types/catalog';
 import { CategoryIcon } from '../utils/categoryIcons';
 import { BrandLogo } from './BrandLogo';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface SidebarNavProps {
   activeSection: NavSection;
@@ -27,9 +28,9 @@ interface SidebarNavProps {
   ordersCount: number;
   isOwner: boolean;
   isManagingCategories?: boolean;
-  onManageCategoriesClick?: () => void;
   userEmail: string | null;
   userName: string | null;
+  userPhotoUrl?: string | null;
   authError: string | null;
   onLoginClick: () => void;
   onLogoutClick: () => void;
@@ -48,9 +49,9 @@ export function SidebarNav({
   ordersCount,
   isOwner,
   isManagingCategories = false,
-  onManageCategoriesClick,
   userEmail,
   userName,
+  userPhotoUrl = null,
   authError,
   onLoginClick,
   onLogoutClick,
@@ -61,7 +62,12 @@ export function SidebarNav({
 }: SidebarNavProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const [photoError, setPhotoError] = useState(false);
   const mobileSearchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setPhotoError(false);
+  }, [userPhotoUrl]);
 
   useEffect(() => {
     if (mobileSearchOpen) {
@@ -103,24 +109,36 @@ export function SidebarNav({
 
   const renderSidebarContent = (showClose: boolean) => (
     <div className="flex flex-col h-full">
-      <div className="px-5 pt-5 pb-4 border-b border-zinc-200 dark:border-zinc-800 relative">
+      <div className="px-4 py-3 border-b border-zinc-200 dark:border-zinc-800 relative shrink-0">
         {showClose && (
           <button
             type="button"
             onClick={() => setDrawerOpen(false)}
             aria-label="Fechar menu"
-            className="absolute top-3 right-3 min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-50 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+            className="absolute top-2 right-3 min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-50 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
         )}
-        <BrandLogo variant="full" />
+
+        <div className={`flex items-center gap-2.5 ${showClose ? 'pr-10' : ''}`}>
+          <BrandLogo variant="compact" />
+          <div className="min-w-0">
+            <p className="text-sm font-bold tracking-tight text-zinc-900 dark:text-zinc-50 truncate">
+              Criar Studio 3D
+            </p>
+            <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
+              Catálogo de itens
+            </p>
+          </div>
+        </div>
       </div>
 
-      <nav
-        aria-label="Seções do catálogo"
-        className="flex-1 overflow-y-auto px-3 py-4 space-y-1"
-      >
+      <div className="flex-1 overflow-y-auto flex flex-col">
+        <nav
+          aria-label="Seções do catálogo"
+          className="px-3 py-3.5 space-y-1"
+        >
         {fixedItems.map((item) => {
           const active = !isManagingCategories && activeSection === item.id;
           return (
@@ -191,29 +209,8 @@ export function SidebarNav({
           })}
         </div>
 
-        {isOwner && onManageCategoriesClick && (
-          <div className="pt-2 mt-2 border-t border-zinc-200/80 dark:border-zinc-800/80">
-            <button
-              type="button"
-              onClick={() => {
-                onManageCategoriesClick();
-                setDrawerOpen(false);
-                setMobileSearchOpen(false);
-              }}
-              className={`w-full min-h-[42px] px-3.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2 transition-colors focus-visible:outline-2 focus-visible:outline-zinc-900 dark:focus-visible:outline-zinc-100 ${
-                isManagingCategories
-                  ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 shadow-xs'
-                  : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/80 dark:hover:text-zinc-50 border border-dashed border-zinc-300 dark:border-zinc-700'
-              }`}
-            >
-              <Pencil className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">Seções de menu</span>
-            </button>
-          </div>
-        )}
-
         {userEmail && (
-          <div className="pt-3 mt-3 border-t border-zinc-200 dark:border-zinc-800">
+          <div className="pt-2 mt-2 border-t border-zinc-200/80 dark:border-zinc-800/80">
             <button
               type="button"
               onClick={() => handleNavClick('MeusPedidos')}
@@ -241,71 +238,124 @@ export function SidebarNav({
             </button>
           </div>
         )}
-      </nav>
 
-      {/* Bottom Account / Entrar Section */}
-      <div className="p-4 border-t border-zinc-200 dark:border-zinc-800 mt-auto space-y-2.5">
+        <div className="pt-2 mt-2 border-t border-zinc-200/80 dark:border-zinc-800/80">
+          <a
+            href="https://www.instagram.com/johny.f.melo?utm_source=qr&gwpx=MWQzZWNyanZ6Ymhzbw=="
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() => {
+              setDrawerOpen(false);
+              setMobileSearchOpen(false);
+            }}
+            className="w-full min-h-[42px] px-3.5 py-2 rounded-xl text-sm font-medium text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/80 dark:hover:text-zinc-50 flex items-center gap-2.5 transition-colors focus-visible:outline-2 focus-visible:outline-zinc-900 dark:focus-visible:outline-zinc-100"
+          >
+            <Instagram className="w-4 h-4 shrink-0" />
+            <span className="truncate">Instagram</span>
+          </a>
+          <PWAInstallButton
+            onAction={() => {
+              setDrawerOpen(false);
+              setMobileSearchOpen(false);
+            }}
+          />
+        </div>
+        </nav>
+
+        {/* Scrollable Theme Switch & Account / Entrar Section */}
+        <div className="p-4 border-t border-zinc-200 dark:border-zinc-800 mt-auto space-y-3">
+        <div className="flex items-center justify-between gap-3 px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-800/50 border border-zinc-200/80 dark:border-zinc-800">
+          <div className="flex items-center gap-2 text-xs font-medium text-zinc-700 dark:text-zinc-200 select-none">
+            {theme === 'dark' ? (
+              <Moon className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-300 shrink-0" />
+            ) : (
+              <Sun className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400 shrink-0" />
+            )}
+            <span>Modo escuro</span>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={theme === 'dark'}
+            aria-label="Modo escuro"
+            onClick={onToggleTheme}
+            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 dark:focus-visible:outline-zinc-100 ${
+              theme === 'dark'
+                ? 'bg-zinc-700 border-zinc-600'
+                : 'bg-zinc-200 border-zinc-300/90'
+            }`}
+          >
+            <span
+              aria-hidden="true"
+              className={`pointer-events-none flex h-5 w-5 items-center justify-center rounded-full bg-white shadow-xs transition-transform duration-200 ${
+                theme === 'dark'
+                  ? 'translate-x-[21px] text-zinc-900'
+                  : 'translate-x-[1px] text-amber-500'
+              }`}
+            >
+              {theme === 'dark' ? (
+                <Moon className="w-3 h-3" />
+              ) : (
+                <Sun className="w-3 h-3" />
+              )}
+            </span>
+          </button>
+        </div>
+
         {authError && (
-          <p className="mb-2 text-xs text-rose-600 dark:text-rose-400">
+          <p className="text-xs text-rose-600 dark:text-rose-400">
             {authError}
           </p>
         )}
 
-        <button
-          type="button"
-          role="switch"
-          aria-checked={theme === 'dark'}
-          aria-label="Alternar modo escuro"
-          onClick={onToggleTheme}
-          className="w-full min-h-[40px] px-3 py-2 rounded-xl text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center justify-between gap-3 transition-colors"
-        >
-          <span className="flex items-center gap-2">
-            {theme === 'dark' ? (
-              <Sun className="w-3.5 h-3.5" />
-            ) : (
-              <Moon className="w-3.5 h-3.5" />
-            )}
-            <span>{theme === 'dark' ? 'Modo claro' : 'Modo escuro'}</span>
-          </span>
-          <span
-            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
-              theme === 'dark' ? 'bg-zinc-900 dark:bg-zinc-100' : 'bg-zinc-300 dark:bg-zinc-700'
-            }`}
-          >
-            <span
-              className={`inline-block h-4 w-4 rounded-full bg-white dark:bg-zinc-900 shadow-xs transition-transform ${
-                theme === 'dark' ? 'translate-x-[18px]' : 'translate-x-0.5'
-              }`}
-            />
-          </span>
-        </button>
-
         {userEmail ? (
-          <div className="space-y-2.5">
-            <div className="flex items-start gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center shrink-0 mt-0.5">
-                {isOwner ? (
-                  <ShieldCheck className="w-4 h-4 text-zinc-900 dark:text-zinc-100" />
+          <div className="p-3 rounded-xl bg-zinc-50 dark:bg-zinc-800/50 border border-zinc-200/80 dark:border-zinc-800 space-y-3">
+            <div className="flex items-center gap-3">
+              <div className="relative shrink-0">
+                {userPhotoUrl && !photoError ? (
+                  <img
+                    src={userPhotoUrl}
+                    alt={userName || userEmail}
+                    referrerPolicy="no-referrer"
+                    onError={() => setPhotoError(true)}
+                    className="w-10 h-10 rounded-full object-cover border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                  />
                 ) : (
-                  <UserIcon className="w-4 h-4 text-zinc-500 dark:text-zinc-400" />
+                  <div className="w-10 h-10 rounded-full bg-zinc-200/80 dark:bg-zinc-700 flex items-center justify-center border border-zinc-200 dark:border-zinc-700">
+                    <UserIcon className="w-4 h-4 text-zinc-600 dark:text-zinc-300" />
+                  </div>
+                )}
+                {isOwner && (
+                  <span
+                    title="Administrador"
+                    className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 flex items-center justify-center ring-2 ring-zinc-50 dark:ring-zinc-900"
+                  >
+                    <ShieldCheck className="w-2.5 h-2.5" />
+                  </span>
                 )}
               </div>
-              <div className="min-w-0 flex-1">
-                <p className="text-xs font-semibold text-zinc-900 dark:text-zinc-50 truncate">
+
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <p className="text-[13px] font-semibold text-zinc-900 dark:text-zinc-50 truncate leading-tight">
                   {userName || userEmail}
                 </p>
-                <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
-                  {isOwner ? 'Administrador' : 'Cliente'} · {userEmail}
+                <p className="text-[11px] font-medium text-zinc-600 dark:text-zinc-300 truncate leading-tight">
+                  {isOwner ? 'Administrador' : 'Cliente'}
+                </p>
+                <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate leading-tight">
+                  {userEmail}
                 </p>
               </div>
             </div>
+
             <button
               type="button"
               onClick={() => {
                 onLogoutClick();
                 setDrawerOpen(false);
               }}
-              className="w-full min-h-[40px] px-3 py-2 rounded-xl text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-50 border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center justify-center gap-2 transition-colors"
+              className="w-full min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-medium text-zinc-600 dark:text-zinc-300 bg-white dark:bg-zinc-900 hover:text-zinc-900 dark:hover:text-zinc-50 border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center justify-center gap-1.5 transition-colors"
             >
               <LogOut className="w-3.5 h-3.5" />
               <span>Sair</span>
@@ -324,6 +374,7 @@ export function SidebarNav({
             <span>Entrar</span>
           </button>
         )}
+        </div>
       </div>
     </div>
   );

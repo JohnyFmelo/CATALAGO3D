@@ -17,7 +17,7 @@ export function OwnerBottomBar({ activeTab, onSelectTab }: OwnerBottomBarProps) 
   return (
     <nav
       aria-label="Navegação do painel do dono"
-      className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-md border-t border-zinc-200 dark:border-zinc-800 pb-safe"
+      className="fixed bottom-0 left-0 lg:left-68 right-0 z-40 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-md border-t border-zinc-200 dark:border-zinc-800 pb-safe"
     >
       <div className="max-w-3xl mx-auto grid grid-cols-4 h-14">
         {tabs.map((tab) => {

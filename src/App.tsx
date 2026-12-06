@@ -20,7 +20,7 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { Instagram, Search, X } from 'lucide-react';
+import { Search, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AdminCategoriesView } from './components/AdminCategoriesView';
 import { AdminListingsView } from './components/AdminListingsView';
@@ -1148,9 +1148,9 @@ export default function App() {
         ordersCount={orders.length}
         isOwner={isOwner}
         isManagingCategories={isOwner && adminTab === 'secoes'}
-        onManageCategoriesClick={() => setAdminTab('secoes')}
         userEmail={user?.email || null}
         userName={userProfile?.displayName || user?.displayName || null}
+        userPhotoUrl={user?.photoURL || null}
         authError={authError}
         onLoginClick={handleLogin}
         onLogoutClick={handleLogout}
@@ -1329,18 +1329,6 @@ export default function App() {
                   ))}
                 </div>
               )}
-
-              <footer className="border-t border-zinc-200 dark:border-zinc-800 pt-5 flex justify-center">
-                <a
-                  href="https://www.instagram.com/johny.f.melo?utm_source=qr&gwpx=MWQzZWNyanZ6Ymhzbw=="
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex min-h-10 items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-zinc-900 dark:hover:text-zinc-50 transition-colors focus-visible:outline-2 focus-visible:outline-zinc-900 dark:focus-visible:outline-zinc-100"
-                >
-                  <Instagram className="w-4 h-4" />
-                  <span>Acompanhe no Instagram</span>
-                </a>
-              </footer>
             </div>
           )}
         </div>

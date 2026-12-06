@@ -22,7 +22,7 @@ export function BrandLogo({ variant = 'full', className = '' }: BrandLogoProps) 
 
   return (
     <div className={`w-full flex flex-col items-center ${className}`}>
-      <div className="relative w-full max-w-[200px] aspect-[4/3] overflow-hidden">
+      <div className="relative w-full max-w-[160px] aspect-[4/3] overflow-hidden">
         <img
           src={LOGO_SRC}
           alt="Criar Studio 3D"
