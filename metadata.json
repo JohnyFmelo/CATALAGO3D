@@ -1,0 +1,6 @@
+{
+  "name": "Oficina 3D",
+  "description": "Catálogo de peças impressas em 3D com painel de gestão em tempo real.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,278 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reusable hardened helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'johny.f.melo@gmail.com' ||
+        request.auth.token.email == 'karoll06araujo@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidSection(section) {
+      return section in ['Natal', 'Playstation', 'Starlink', 'DJI', 'FIMI'];
+    }
+
+    function isValidMaterial(material) {
+      return material in ['PLA', 'PETG'];
+    }
+
+    function isValidPhotosList(photos) {
+      return photos is list
+        && photos.size() <= 4
+        && (photos.size() == 0 || (photos[0] is string && photos[0].size() <= 140000));
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll([
+        'name', 'section', 'material', 'price', 'oldPrice', 'emoji', 'description',
+        'photo', 'photos', 'makerWorldUrl', 'hours', 'grams', 'clicks', 'searches',
+        'ownerId', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'name', 'section', 'material', 'price', 'oldPrice', 'emoji', 'description',
+        'photo', 'photos', 'makerWorldUrl', 'hours', 'grams', 'clicks', 'searches',
+        'ownerId', 'createdAt', 'updatedAt'
+      ])
+      && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+      && data.section is string && isValidSection(data.section)
+      && data.material is string && isValidMaterial(data.material)
+      && data.price is number && data.price > 0 && data.price <= 100000
+      && data.oldPrice is number && data.oldPrice >= 0 && data.oldPrice <= 100000
+      && data.emoji is string && data.emoji.size() <= 16
+      && data.description is string && data.description.size() <= 1200
+      && data.photo is string && data.photo.size() <= 180000
+      && isValidPhotosList(data.photos)
+      && data.makerWorldUrl is string && data.makerWorldUrl.size() <= 500
+      && data.hours is number && data.hours >= 0 && data.hours <= 1000
+      && data.grams is number && data.grams >= 0 && data.grams <= 50000
+      && data.clicks is number && data.clicks >= 0 && data.clicks <= 10000000
+      && data.searches is number && data.searches >= 0 && data.searches <= 10000000
+      && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+        'uid', 'email', 'displayName', 'phone', 'address', 'role', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'uid', 'email', 'displayName', 'phone', 'address', 'role', 'createdAt', 'updatedAt'
+      ])
+      && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+      && data.email is string && data.email.size() <= 200
+      && data.displayName is string && data.displayName.size() <= 120
+      && data.phone is string && data.phone.size() <= 30
+      && data.address is string && data.address.size() <= 300
+      && data.role is string && data.role in ['cliente', 'admin']
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidOrderStatus(status) {
+      return status in ['Enviado no WhatsApp', 'Em produção', 'Pronto', 'Entregue', 'Cancelado'];
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll([
+        'customerId', 'customerEmail', 'customerName', 'customerPhone', 'customerAddress',
+        'productId', 'productName', 'productPhoto', 'productEmoji', 'material',
+        'quantity', 'unitPrice', 'totalPrice', 'colorPreference', 'notes', 'status',
+        'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'customerId', 'customerEmail', 'customerName', 'customerPhone', 'customerAddress',
+        'productId', 'productName', 'productPhoto', 'productEmoji', 'material',
+        'quantity', 'unitPrice', 'totalPrice', 'colorPreference', 'notes', 'status',
+        'createdAt', 'updatedAt'
+      ])
+      && data.customerId is string && data.customerId.size() >= 1 && data.customerId.size() <= 128
+      && data.customerEmail is string && data.customerEmail.size() <= 200
+      && data.customerName is string && data.customerName.size() <= 120
+      && data.customerPhone is string && data.customerPhone.size() <= 30
+      && data.customerAddress is string && data.customerAddress.size() <= 300
+      && data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 128
+      && data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 120
+      && data.productPhoto is string && data.productPhoto.size() <= 180000
+      && data.productEmoji is string && data.productEmoji.size() <= 16
+      && data.material is string && isValidMaterial(data.material)
+      && data.quantity is number && data.quantity >= 1 && data.quantity <= 99
+      && data.unitPrice is number && data.unitPrice > 0 && data.unitPrice <= 100000
+      && data.totalPrice is number && data.totalPrice > 0 && data.totalPrice <= 10000000
+      && data.colorPreference is string && data.colorPreference.size() <= 120
+      && data.notes is string && data.notes.size() <= 500
+      && data.status is string && isValidOrderStatus(data.status)
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidPricingSettings(data) {
+      return data.keys().hasAll([
+        'plaPerKg', 'petgPerKg', 'cuiabaKwhRate', 'printerWatts',
+        'machinePerHour', 'errorRatePercent', 'marginPercent', 'packaging',
+        'updatedBy', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'plaPerKg', 'petgPerKg', 'cuiabaKwhRate', 'printerWatts',
+        'machinePerHour', 'errorRatePercent', 'marginPercent', 'packaging',
+        'updatedBy', 'updatedAt'
+      ])
+      && data.plaPerKg is number && data.plaPerKg >= 0 && data.plaPerKg <= 10000
+      && data.petgPerKg is number && data.petgPerKg >= 0 && data.petgPerKg <= 10000
+      && data.cuiabaKwhRate is number && data.cuiabaKwhRate >= 0 && data.cuiabaKwhRate <= 100
+      && data.printerWatts is number && data.printerWatts >= 0 && data.printerWatts <= 5000
+      && data.machinePerHour is number && data.machinePerHour >= 0 && data.machinePerHour <= 1000
+      && data.errorRatePercent is number && data.errorRatePercent >= 0 && data.errorRatePercent <= 500
+      && data.marginPercent is number && data.marginPercent >= 0 && data.marginPercent <= 1000
+      && data.packaging is number && data.packaging >= 0 && data.packaging <= 1000
+      && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidStoreState(data) {
+      return data.keys().hasAll(['clearedByOwner', 'updatedBy', 'updatedAt'])
+      && data.keys().hasOnly(['clearedByOwner', 'updatedBy', 'updatedAt'])
+      && data.clearedByOwner is bool
+      && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['email', 'role', 'createdAt'])
+      && data.keys().hasOnly(['email', 'role', 'createdAt'])
+      && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+      && data.role == 'owner'
+      && data.createdAt is timestamp;
+    }
+
+    // Public catalog products
+    match /products/{productId} {
+      allow get: if isValidId(productId);
+      allow list: if true;
+      allow create: if isAdmin()
+        && isValidId(productId)
+        && isValidProduct(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(productId)
+        && isValidProduct(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'section', 'material', 'price', 'oldPrice', 'emoji', 'description',
+          'photo', 'photos', 'makerWorldUrl', 'hours', 'grams', 'clicks', 'searches',
+          'ownerId', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(productId);
+    }
+
+    // Private customer profiles (PII isolated per user)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming())
+        && incoming().uid == request.auth.uid
+        && (incoming().role == 'cliente' || isAdmin())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (incoming().role == existing().role || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'phone', 'address', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // Customer orders (isolated to customerId or admin)
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && isSignedIn() && (existing().customerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.customerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(orderId)
+        && isValidOrder(incoming())
+        && incoming().customerId == request.auth.uid
+        && incoming().status == 'Enviado no WhatsApp'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(orderId)
+        && isValidOrder(incoming())
+        && incoming().customerId == existing().customerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(orderId);
+    }
+
+    // Admin-only private pricing parameters
+    match /settings/pricing {
+      allow get: if isAdmin();
+      allow create, update: if isAdmin()
+        && isValidPricingSettings(incoming())
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // Public storefront initialization state
+    match /settings/store {
+      allow get: if true;
+      allow create, update: if isAdmin()
+        && isValidStoreState(incoming())
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // Admin registry
+    match /admins/{uid} {
+      allow get: if isAdmin() && isValidId(uid);
+      allow list: if false;
+      allow create: if isAdmin()
+        && isValidId(uid)
+        && isValidAdminRecord(incoming())
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+  }
+}

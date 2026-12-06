@@ -1,0 +1,153 @@
+{
+  "entities": {
+    "Product": {
+      "title": "Product",
+      "description": "3D printed catalog item available in the Criar Studio 3D storefront.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "section": { "type": "string", "enum": ["Natal", "Playstation", "Starlink", "DJI", "FIMI"] },
+        "material": { "type": "string", "enum": ["PLA", "PETG"] },
+        "price": { "type": "number" },
+        "oldPrice": { "type": "number" },
+        "emoji": { "type": "string", "maxLength": 16 },
+        "description": { "type": "string", "maxLength": 1200 },
+        "photo": { "type": "string", "maxLength": 180000 },
+        "photos": { "type": "array" },
+        "makerWorldUrl": { "type": "string", "maxLength": 500 },
+        "hours": { "type": "number" },
+        "grams": { "type": "number" },
+        "clicks": { "type": "number" },
+        "searches": { "type": "number" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "name", "section", "material", "price", "oldPrice", "emoji", "description",
+        "photo", "photos", "makerWorldUrl", "hours", "grams", "clicks", "searches",
+        "ownerId", "createdAt", "updatedAt"
+      ]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private customer profile information for pre-filling orders.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 200 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "address": { "type": "string", "maxLength": 300 },
+        "role": { "type": "string", "enum": ["cliente", "admin"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "phone", "address", "role", "createdAt", "updatedAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer 3D printing order submitted via WhatsApp.",
+      "type": "object",
+      "properties": {
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerEmail": { "type": "string", "maxLength": 200 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "customerPhone": { "type": "string", "maxLength": 30 },
+        "customerAddress": { "type": "string", "maxLength": 300 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "productName": { "type": "string", "maxLength": 120 },
+        "productPhoto": { "type": "string", "maxLength": 180000 },
+        "productEmoji": { "type": "string", "maxLength": 16 },
+        "material": { "type": "string", "enum": ["PLA", "PETG"] },
+        "quantity": { "type": "number" },
+        "unitPrice": { "type": "number" },
+        "totalPrice": { "type": "number" },
+        "colorPreference": { "type": "string", "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "status": {
+          "type": "string",
+          "enum": ["Enviado no WhatsApp", "Em produção", "Pronto", "Entregue", "Cancelado"]
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "customerId", "customerEmail", "customerName", "customerPhone", "customerAddress",
+        "productId", "productName", "productPhoto", "productEmoji", "material",
+        "quantity", "unitPrice", "totalPrice", "colorPreference", "notes", "status",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "PricingSettings": {
+      "title": "PricingSettings",
+      "description": "Private admin cost parameters.",
+      "type": "object",
+      "properties": {
+        "plaPerKg": { "type": "number" },
+        "petgPerKg": { "type": "number" },
+        "cuiabaKwhRate": { "type": "number" },
+        "printerWatts": { "type": "number" },
+        "machinePerHour": { "type": "number" },
+        "errorRatePercent": { "type": "number" },
+        "marginPercent": { "type": "number" },
+        "packaging": { "type": "number" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "plaPerKg", "petgPerKg", "cuiabaKwhRate", "printerWatts",
+        "machinePerHour", "errorRatePercent", "marginPercent", "packaging",
+        "updatedBy", "updatedAt"
+      ]
+    },
+    "StoreState": {
+      "title": "StoreState",
+      "description": "Public storefront state flags.",
+      "type": "object",
+      "properties": {
+        "clearedByOwner": { "type": "boolean" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["clearedByOwner", "updatedBy", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Authorized store administrator account record.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 200 },
+        "role": { "type": "string", "enum": ["owner"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "role", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Publicly readable 3D-printed catalog products."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private customer profile data."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Customer orders isolated by customerId or accessible to admins."
+    },
+    "/settings/pricing": {
+      "schema": { "$ref": "#/entities/PricingSettings" },
+      "description": "Admin-only private cost calculation parameters."
+    },
+    "/settings/store": {
+      "schema": { "$ref": "#/entities/StoreState" },
+      "description": "Publicly readable store initialization state."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Authorized admin UIDs for RBAC lookup."
+    }
+  }
+}
