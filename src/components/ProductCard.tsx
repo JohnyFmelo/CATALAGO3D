@@ -1,9 +1,14 @@
-import { Product, SECTION_MENU_LABELS } from '../types/catalog';
+import { Product } from '../types/catalog';
 import { formatBRL, getDiscountPercent } from '../utils/pricing';
+import {
+  getProductColorVisual,
+  normalizeProductColors,
+} from '../utils/productColors';
 import { ProductVisual } from './ProductVisual';
 
 interface ProductCardProps {
   product: Product;
+  sectionLabel: string;
   rank?: number;
   counterType: 'clicks' | 'searches';
   counterValue: number;
@@ -12,12 +17,16 @@ interface ProductCardProps {
 
 export function ProductCard({
   product,
+  sectionLabel,
   rank,
   counterType,
   counterValue,
   onSelect,
 }: ProductCardProps) {
   const discount = getDiscountPercent(product.price, product.oldPrice);
+  const colors = normalizeProductColors(product.colors);
+  const visibleColors = colors.slice(0, 5);
+  const extraColorsCount = colors.length - visibleColors.length;
   const counterLabel =
     counterType === 'searches'
       ? `${counterValue} ${counterValue === 1 ? 'busca' : 'buscas'}`
@@ -54,7 +63,7 @@ export function ProductCard({
       <div className="flex-1 p-4 flex flex-col justify-between gap-3">
         <div className="space-y-1">
           <div className="flex items-center justify-between gap-2 text-xs text-zinc-500 dark:text-zinc-400">
-            <span className="truncate">{SECTION_MENU_LABELS[product.section]}</span>
+            <span className="truncate">{sectionLabel}</span>
             <span className="font-mono-num shrink-0">{counterLabel}</span>
           </div>
 
@@ -63,14 +72,43 @@ export function ProductCard({
           </h3>
         </div>
 
-        <div className="pt-1 flex items-baseline gap-2 flex-wrap">
-          <span className="font-mono-num text-base sm:text-lg font-semibold text-zinc-900 dark:text-zinc-50">
-            {formatBRL(product.price)}
-          </span>
-          {discount !== null && product.oldPrice > 0 && (
-            <span className="font-mono-num text-xs text-zinc-400 dark:text-zinc-500 line-through">
-              {formatBRL(product.oldPrice)}
+        <div className="pt-1 flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-baseline gap-2 flex-wrap">
+            <span className="font-mono-num text-base sm:text-lg font-semibold text-zinc-900 dark:text-zinc-50">
+              {formatBRL(product.price)}
             </span>
+            {discount !== null && product.oldPrice > 0 && (
+              <span className="font-mono-num text-xs text-zinc-400 dark:text-zinc-500 line-through">
+                {formatBRL(product.oldPrice)}
+              </span>
+            )}
+          </div>
+
+          {colors.length > 0 && (
+            <div
+              className="flex items-center gap-1 shrink-0"
+              title={`Cores: ${colors.join(', ')}`}
+            >
+              {visibleColors.map((colorName) => {
+                const visual = getProductColorVisual(colorName);
+                return (
+                  <span
+                    key={colorName}
+                    className={`w-2.5 h-2.5 rounded-full ${
+                      visual.border
+                        ? 'border border-zinc-300 dark:border-zinc-600'
+                        : 'ring-1 ring-black/10 dark:ring-white/15'
+                    }`}
+                    style={{ backgroundColor: visual.hex }}
+                  />
+                );
+              })}
+              {extraColorsCount > 0 && (
+                <span className="font-mono-num text-[10px] text-zinc-400 dark:text-zinc-500">
+                  +{extraColorsCount}
+                </span>
+              )}
+            </div>
           )}
         </div>
       </div>

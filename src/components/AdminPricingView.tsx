@@ -5,7 +5,9 @@ import { PricingSettings } from '../types/catalog';
 interface AdminPricingViewProps {
   settings: PricingSettings;
   productCount: number;
-  onSaveSettings: (next: PricingSettings) => Promise<void>;
+  autoAdjustedCount: number;
+  manualCount: number;
+  onSaveSettings: (next: PricingSettings) => Promise<number>;
   onDeleteAllProducts: () => Promise<void>;
   onClose: () => void;
 }
@@ -13,6 +15,8 @@ interface AdminPricingViewProps {
 export function AdminPricingView({
   settings,
   productCount,
+  autoAdjustedCount,
+  manualCount,
   onSaveSettings,
   onDeleteAllProducts,
   onClose,
@@ -60,7 +64,7 @@ export function AdminPricingView({
     setIsBusy(true);
     setStatus('Salvando preços...');
     try {
-      await onSaveSettings({
+      const updatedCount = await onSaveSettings({
         plaPerKg: parseNum(plaPerKg, 120),
         petgPerKg: parseNum(petgPerKg, 145),
         cuiabaKwhRate: parseNum(cuiabaKwhRate, 1.05),
@@ -70,7 +74,11 @@ export function AdminPricingView({
         marginPercent: parseNum(marginPercent, 60),
         packaging: parseNum(packaging, 2),
       });
-      setStatus('Preços salvos!');
+      setStatus(
+        updatedCount > 0
+          ? `Preços salvos! ${updatedCount} ${updatedCount === 1 ? 'anúncio reajustado' : 'anúncios reajustados'} automaticamente.`
+          : 'Preços salvos!',
+      );
     } catch (err) {
       setStatus(err instanceof Error ? err.message : 'Erro ao salvar preços.');
     } finally {
@@ -267,8 +275,20 @@ export function AdminPricingView({
           </div>
         </div>
 
+        {productCount > 0 && (
+          <p className="text-xs text-zinc-500 dark:text-zinc-400">
+            {autoAdjustedCount}{' '}
+            {autoAdjustedCount === 1 ? 'anúncio terá' : 'anúncios terão'} o
+            preço recalculado ao salvar
+            {manualCount > 0
+              ? ` · ${manualCount} com preço fixo editado ${manualCount === 1 ? 'será mantido' : 'serão mantidos'}`
+              : ''}
+            .
+          </p>
+        )}
+
         {status && (
-          <p className="text-sm font-medium text-zinc-600 dark:text-zinc-300">
+          <p className="text-sm font-medium text-emerald-600 dark:text-emerald-400">
             {status}
           </p>
         )}

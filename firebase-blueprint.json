@@ -6,7 +6,7 @@
       "type": "object",
       "properties": {
         "name": { "type": "string", "minLength": 1, "maxLength": 120 },
-        "section": { "type": "string", "enum": ["Natal", "Playstation", "Starlink", "DJI", "FIMI"] },
+        "section": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "material": { "type": "string", "enum": ["PLA", "PETG"] },
         "price": { "type": "number" },
         "oldPrice": { "type": "number" },
@@ -19,6 +19,8 @@
         "grams": { "type": "number" },
         "clicks": { "type": "number" },
         "searches": { "type": "number" },
+        "manualPrice": { "type": "boolean" },
+        "colors": { "type": "array" },
         "ownerId": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -28,6 +30,19 @@
         "photo", "photos", "makerWorldUrl", "hours", "grams", "clicks", "searches",
         "ownerId", "createdAt", "updatedAt"
       ]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Catalog sidebar section/category configurable by store admins.",
+      "type": "object",
+      "properties": {
+        "label": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "order": { "type": "number" },
+        "icon": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["label", "order", "createdAt", "updatedAt"]
     },
     "UserProfile": {
       "title": "UserProfile",
@@ -128,6 +143,10 @@
     "/products/{productId}": {
       "schema": { "$ref": "#/entities/Product" },
       "description": "Publicly readable 3D-printed catalog products."
+    },
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Publicly readable catalog sidebar categories managed by admins."
     },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },

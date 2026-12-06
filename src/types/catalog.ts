@@ -1,12 +1,12 @@
-export type ProductSection = 'Natal' | 'Playstation' | 'Starlink' | 'DJI' | 'FIMI';
+export type ProductSection = string;
 
 export type FilamentMaterial = 'PLA' | 'PETG';
 
-export type NavSection = 'Destaques' | 'Ofertas' | 'MeusPedidos' | ProductSection;
+export type NavSection = 'Destaques' | 'Ofertas' | 'MeusPedidos' | string;
 
-export type DestaquesTab = 'clicados' | 'procurados' | 'ofertas';
+export type DestaquesTab = 'clicados' | 'procurados';
 
-export type AdminTab = 'catalogo' | 'anuncios' | 'novo' | 'precos';
+export type AdminTab = 'catalogo' | 'anuncios' | 'novo' | 'precos' | 'secoes';
 
 export type OrderStatus =
   | 'Enviado no WhatsApp'
@@ -14,6 +14,13 @@ export type OrderStatus =
   | 'Pronto'
   | 'Entregue'
   | 'Cancelado';
+
+export interface CategoryItem {
+  id: string;
+  label: string;
+  order: number;
+  icon?: string;
+}
 
 export interface Product {
   id: string;
@@ -31,6 +38,8 @@ export interface Product {
   grams: number;
   clicks: number;
   searches: number;
+  manualPrice?: boolean;
+  colors?: string[];
   ownerId?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
@@ -90,21 +99,24 @@ export const DEFAULT_PRICING_SETTINGS: PricingSettings = {
   packaging: 2,
 };
 
-export const PRODUCT_SECTIONS: ProductSection[] = [
-  'Natal',
-  'Playstation',
-  'Starlink',
-  'DJI',
-  'FIMI',
+export const DEFAULT_CATEGORIES: CategoryItem[] = [
+  { id: 'Natal', label: 'Natal', order: 0, icon: 'TreePine' },
+  { id: 'Playstation', label: 'Acessórios Playstation', order: 1, icon: 'Gamepad2' },
+  { id: 'Starlink', label: 'Acessórios Starlink', order: 2, icon: 'Satellite' },
+  { id: 'DJI', label: 'Acessórios DJI', order: 3, icon: 'Plane' },
+  { id: 'FIMI', label: 'Acessórios FIMI', order: 4, icon: 'Navigation' },
 ];
 
-export const SECTION_MENU_LABELS: Record<ProductSection, string> = {
-  Natal: 'Natal',
-  Playstation: 'Acessórios Playstation',
-  Starlink: 'Acessórios Starlink',
-  DJI: 'Acessórios DJI',
-  FIMI: 'Acessórios FIMI',
-};
+export function getCategoryLabel(
+  sectionId: string,
+  categories: CategoryItem[],
+): string {
+  return (
+    categories.find((c) => c.id === sectionId)?.label ||
+    DEFAULT_CATEGORIES.find((c) => c.id === sectionId)?.label ||
+    sectionId
+  );
+}
 
 export const ORDER_STATUS_OPTIONS: OrderStatus[] = [
   'Enviado no WhatsApp',

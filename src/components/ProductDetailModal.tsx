@@ -1,13 +1,23 @@
-import { MessageCircle, X } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
-import { Product, SECTION_MENU_LABELS, UserProfile } from '../types/catalog';
+import { Check, MessageCircle, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  CategoryItem,
+  Product,
+  UserProfile,
+  getCategoryLabel,
+} from '../types/catalog';
 import { formatBRL, getDiscountPercent } from '../utils/pricing';
+import {
+  getProductColorVisual,
+  normalizeProductColors,
+} from '../utils/productColors';
 import { ProductVisual } from './ProductVisual';
 
 const WHATSAPP_NUMBER = '556598817661';
 
 interface ProductDetailModalProps {
   product: Product | null;
+  categories: CategoryItem[];
   userProfile: UserProfile | null;
   isSignedIn: boolean;
   onSaveOrder: (orderData: {
@@ -24,16 +34,27 @@ interface ProductDetailModalProps {
 
 export function ProductDetailModal({
   product,
+  categories,
   userProfile,
   isSignedIn,
   onSaveOrder,
   onClose,
 }: ProductDetailModalProps) {
   const [activePhotoIndex, setActivePhotoIndex] = useState(0);
+  const [selectedColor, setSelectedColor] = useState('');
+  const [colorError, setColorError] = useState(false);
+  const colorSectionRef = useRef<HTMLDivElement | null>(null);
+
+  const availableColors = useMemo(
+    () => normalizeProductColors(product?.colors),
+    [product],
+  );
 
   useEffect(() => {
     setActivePhotoIndex(0);
-  }, [product]);
+    setColorError(false);
+    setSelectedColor(availableColors.length === 1 ? availableColors[0] : '');
+  }, [product, availableColors]);
 
   useEffect(() => {
     if (!product) return;
@@ -64,12 +85,31 @@ export function ProductDetailModal({
   const unitPriceFormatted = formatBRL(product.price);
   const currentPhoto = gallery[activePhotoIndex] || product.photo || '';
 
+  const needsColorSelection = availableColors.length > 1;
+  const effectiveColor =
+    availableColors.length === 1
+      ? availableColors[0]
+      : availableColors.length > 1
+        ? selectedColor
+        : '';
+
   const buildWhatsappUrl = () => {
-    const message = `Olá! Tenho interesse em: ${product.name} (${unitPriceFormatted})`;
+    const colorSuffix = effectiveColor ? ` - Cor: ${effectiveColor}` : '';
+    const message = `Olá! Tenho interesse em: ${product.name} (${unitPriceFormatted})${colorSuffix}`;
     return `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(message)}`;
   };
 
-  const handleOrderClick = () => {
+  const handleOrderClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (needsColorSelection && !effectiveColor) {
+      e.preventDefault();
+      setColorError(true);
+      colorSectionRef.current?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'nearest',
+      });
+      return;
+    }
+
     if (isSignedIn) {
       void onSaveOrder({
         product,
@@ -77,7 +117,7 @@ export function ProductDetailModal({
         customerName: userProfile?.displayName?.trim() || '',
         customerPhone: userProfile?.phone?.trim() || '',
         customerAddress: userProfile?.address?.trim() || '',
-        colorPreference: '',
+        colorPreference: effectiveColor,
         notes: '',
       });
     }
@@ -144,7 +184,7 @@ export function ProductDetailModal({
         <div className="p-5 sm:p-6 overflow-y-auto space-y-4">
           <div className="space-y-1.5">
             <p className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
-              {SECTION_MENU_LABELS[product.section]} · {product.material || 'PLA'}
+              {getCategoryLabel(product.section, categories)} · {product.material || 'PLA'}
             </p>
             <h2
               id="product-modal-title"
@@ -169,6 +209,98 @@ export function ProductDetailModal({
               </>
             )}
           </div>
+
+          {availableColors.length > 0 && (
+            <div
+              ref={colorSectionRef}
+              className={`p-3.5 rounded-xl border transition-colors space-y-2.5 ${
+                colorError
+                  ? 'bg-rose-50/70 dark:bg-rose-950/25 border-rose-300 dark:border-rose-800'
+                  : 'bg-zinc-50 dark:bg-zinc-950/70 border-zinc-200 dark:border-zinc-800'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                  {availableColors.length === 1
+                    ? 'Cor disponível'
+                    : 'Escolha a cor'}
+                </span>
+                {availableColors.length > 1 && (
+                  <span
+                    className={`text-[11px] font-medium ${
+                      colorError
+                        ? 'text-rose-600 dark:text-rose-400 font-semibold'
+                        : selectedColor
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-zinc-500 dark:text-zinc-400'
+                    }`}
+                  >
+                    {colorError
+                      ? 'Selecione uma cor para continuar'
+                      : selectedColor
+                        ? `Selecionada: ${selectedColor}`
+                        : 'Obrigatório'}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {availableColors.map((colorName) => {
+                  const visual = getProductColorVisual(colorName);
+                  const isSelected = effectiveColor === colorName;
+                  const isSingleColor = availableColors.length === 1;
+
+                  if (isSingleColor) {
+                    return (
+                      <div
+                        key={colorName}
+                        className="min-h-[36px] px-3 py-1.5 rounded-xl border border-zinc-900 dark:border-zinc-100 bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-xs font-medium inline-flex items-center gap-2"
+                      >
+                        <span
+                          className={`w-3.5 h-3.5 rounded-full shrink-0 ${
+                            visual.border
+                              ? 'border border-zinc-300 dark:border-zinc-600'
+                              : 'ring-1 ring-black/15 dark:ring-white/20'
+                          }`}
+                          style={{ backgroundColor: visual.hex }}
+                        />
+                        <span>{colorName}</span>
+                        <Check className="w-3.5 h-3.5 shrink-0" />
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <button
+                      key={colorName}
+                      type="button"
+                      aria-pressed={isSelected}
+                      onClick={() => {
+                        setSelectedColor(colorName);
+                        setColorError(false);
+                      }}
+                      className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-medium inline-flex items-center gap-2 transition-colors ${
+                        isSelected
+                          ? 'bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-900 dark:border-zinc-100'
+                          : 'bg-white text-zinc-700 border-zinc-200 hover:border-zinc-400 dark:bg-zinc-900 dark:text-zinc-300 dark:border-zinc-800 dark:hover:border-zinc-600'
+                      }`}
+                    >
+                      <span
+                        className={`w-3.5 h-3.5 rounded-full shrink-0 ${
+                          visual.border
+                            ? 'border border-zinc-300 dark:border-zinc-600'
+                            : 'ring-1 ring-black/10 dark:ring-white/15'
+                        }`}
+                        style={{ backgroundColor: visual.hex }}
+                      />
+                      <span>{colorName}</span>
+                      {isSelected && <Check className="w-3.5 h-3.5 shrink-0" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {product.description && (
             <p className="text-sm sm:text-[15px] leading-relaxed text-zinc-600 dark:text-zinc-300">

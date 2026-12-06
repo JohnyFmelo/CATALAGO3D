@@ -15,6 +15,7 @@ import {
 } from 'firebase/firestore';
 import { Search, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AdminCategoriesView } from './components/AdminCategoriesView';
 import { AdminListingsView } from './components/AdminListingsView';
 import { AdminPricingView } from './components/AdminPricingView';
 import { AdminProductFormView } from './components/AdminProductFormView';
@@ -33,25 +34,30 @@ import {
 } from './lib/firebase';
 import {
   AdminTab,
+  CategoryItem,
   CustomerOrder,
+  DEFAULT_CATEGORIES,
   DEFAULT_PRICING_SETTINGS,
   DestaquesTab,
   FilamentMaterial,
   NavSection,
   OrderStatus,
-  PRODUCT_SECTIONS,
   PricingSettings,
   Product,
   ProductSection,
-  SECTION_MENU_LABELS,
   UserProfile,
+  getCategoryLabel,
 } from './types/catalog';
 import {
   BrowserStatsMap,
   loadBrowserStats,
   saveBrowserStats,
 } from './utils/localStats';
-import { getDiscountPercent } from './utils/pricing';
+import {
+  calculateAdjustedProductPrices,
+  getDiscountPercent,
+} from './utils/pricing';
+import { normalizeProductColors } from './utils/productColors';
 
 const LEGACY_SAMPLE_IDS = new Set([
   'natal-arvore-low-poly',
@@ -71,6 +77,21 @@ const LEGACY_SAMPLE_IDS = new Set([
   'fimi-tampa-lente',
   'fimi-adaptador-tripe',
 ]);
+
+const RESERVED_SECTION_NAMES = new Set([
+  'destaques',
+  'ofertas',
+  'meus pedidos',
+  'pedidos recebidos',
+]);
+
+function normalizeSectionName(name: string): string {
+  return name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase();
+}
 
 function sanitizeIdSlug(name: string): string {
   const base = name
@@ -92,7 +113,8 @@ export default function App() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
 
-  // Catalog, orders & Firestore state
+  // Catalog, categories, orders & Firestore state
+  const [firestoreCategories, setFirestoreCategories] = useState<CategoryItem[]>([]);
   const [firestoreProducts, setFirestoreProducts] = useState<Product[]>([]);
   const [productsLoaded, setProductsLoaded] = useState(false);
   const [orders, setOrders] = useState<CustomerOrder[]>([]);
@@ -213,6 +235,35 @@ export default function App() {
     return unsub;
   }, []);
 
+  // Public real-time categories listener
+  useEffect(() => {
+    const q = query(collection(db, 'categories'), limit(100));
+    const unsub = onSnapshot(
+      q,
+      (snapshot) => {
+        const items: CategoryItem[] = snapshot.docs
+          .map((d) => {
+            const data = d.data();
+            const fallbackIcon =
+              DEFAULT_CATEGORIES.find((def) => def.id === d.id)?.icon || '';
+            return {
+              id: d.id,
+              label: String(data.label || d.id),
+              order: typeof data.order === 'number' ? data.order : 0,
+              icon: typeof data.icon === 'string' ? data.icon : fallbackIcon,
+            };
+          })
+          .filter((cat) => !RESERVED_SECTION_NAMES.has(normalizeSectionName(cat.label)));
+        items.sort((a, b) => a.order - b.order || a.label.localeCompare(b.label, 'pt-BR'));
+        setFirestoreCategories(items);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'categories');
+      },
+    );
+    return unsub;
+  }, []);
+
   // Public real-time products listener
   useEffect(() => {
     const q = query(collection(db, 'products'), limit(150));
@@ -230,9 +281,7 @@ export default function App() {
           return {
             id: d.id,
             name: String(data.name || ''),
-            section: (PRODUCT_SECTIONS.includes(data.section)
-              ? data.section
-              : 'Natal') as ProductSection,
+            section: String(data.section || 'Natal') as ProductSection,
             material: (data.material === 'PETG' ? 'PETG' : 'PLA') as FilamentMaterial,
             price: Number(data.price) || 0,
             oldPrice: Number(data.oldPrice) || 0,
@@ -245,6 +294,8 @@ export default function App() {
             grams: Number(data.grams) || 0,
             clicks: Number(data.clicks) || 0,
             searches: Number(data.searches) || 0,
+            manualPrice: Boolean(data.manualPrice),
+            colors: normalizeProductColors(data.colors),
             ownerId: data.ownerId ? String(data.ownerId) : undefined,
             createdAt: data.createdAt,
             updatedAt: data.updatedAt,
@@ -381,6 +432,16 @@ export default function App() {
       }));
   }, [firestoreProducts, browserStats]);
 
+  // Active categories (defaults until owner customizes them in Firestore)
+  const categories: CategoryItem[] = useMemo(() => {
+    if (firestoreCategories.length === 0) {
+      return DEFAULT_CATEGORIES;
+    }
+    return [...firestoreCategories].sort(
+      (a, b) => a.order - b.order || a.label.localeCompare(b.label, 'pt-BR'),
+    );
+  }, [firestoreCategories]);
+
   // Section counts
   const offerCount = useMemo(
     () => products.filter((p) => getDiscountPercent(p.price, p.oldPrice) !== null).length,
@@ -388,33 +449,31 @@ export default function App() {
   );
 
   const sectionCounts = useMemo(() => {
-    const counts: Record<ProductSection, number> = {
-      Natal: 0,
-      Playstation: 0,
-      Starlink: 0,
-      DJI: 0,
-      FIMI: 0,
-    };
+    const counts: Record<string, number> = {};
+    for (const cat of categories) {
+      counts[cat.id] = 0;
+    }
     for (const p of products) {
-      if (counts[p.section] !== undefined) {
-        counts[p.section] += 1;
-      }
+      counts[p.section] = (counts[p.section] || 0) + 1;
     }
     return counts;
-  }, [products]);
+  }, [products, categories]);
 
   // Matching helper for search
-  const matchesQuery = useCallback((product: Product, term: string) => {
-    const q = term.trim().toLowerCase();
-    if (!q) return true;
-    const sectionLabel = SECTION_MENU_LABELS[product.section].toLowerCase();
-    return (
-      product.name.toLowerCase().includes(q) ||
-      product.description.toLowerCase().includes(q) ||
-      product.section.toLowerCase().includes(q) ||
-      sectionLabel.includes(q)
-    );
-  }, []);
+  const matchesQuery = useCallback(
+    (product: Product, term: string) => {
+      const q = term.trim().toLowerCase();
+      if (!q) return true;
+      const sectionLabel = getCategoryLabel(product.section, categories).toLowerCase();
+      return (
+        product.name.toLowerCase().includes(q) ||
+        product.description.toLowerCase().includes(q) ||
+        product.section.toLowerCase().includes(q) ||
+        sectionLabel.includes(q)
+      );
+    },
+    [categories],
+  );
 
   // Debounced per-browser search score tracking
   useEffect(() => {
@@ -454,28 +513,19 @@ export default function App() {
     }
 
     if (activeSection === 'Destaques') {
-      if (destaquesTab === 'clicados') {
-        return [...products]
-          .sort((a, b) => b.clicks - a.clicks)
-          .slice(0, 8);
-      }
       if (destaquesTab === 'procurados') {
         return [...products]
-          .sort((a, b) => b.searches - a.searches)
+          .sort((a, b) => b.searches - a.searches || b.clicks - a.clicks)
           .slice(0, 8);
       }
       return [...products]
-        .filter((p) => getDiscountPercent(p.price, p.oldPrice) !== null)
-        .sort((a, b) => {
-          const da = getDiscountPercent(a.price, a.oldPrice) || 0;
-          const dbPct = getDiscountPercent(b.price, b.oldPrice) || 0;
-          return dbPct - da;
-        });
+        .sort((a, b) => b.clicks - a.clicks || b.searches - a.searches)
+        .slice(0, 8);
     }
 
     if (activeSection === 'Ofertas') {
       return [...products]
-        .filter((p) => getDiscountPercent(p.price, p.oldPrice) !== null)
+        .filter((p) => p.oldPrice > p.price && p.price > 0)
         .sort((a, b) => {
           const da = getDiscountPercent(a.price, a.oldPrice) || 0;
           const dbPct = getDiscountPercent(b.price, b.oldPrice) || 0;
@@ -645,6 +695,8 @@ export default function App() {
     makerWorldUrl: string;
     hours: number;
     grams: number;
+    manualPrice: boolean;
+    colors: string[];
   }) => {
     if (!user || !isOwner) {
       throw new Error('Faça login como administrador para salvar.');
@@ -655,6 +707,7 @@ export default function App() {
     const existsInFirestore = payload.id
       ? firestoreProducts.some((p) => p.id === payload.id)
       : false;
+    const cleanColors = normalizeProductColors(payload.colors);
 
     try {
       if (payload.id && existsInFirestore) {
@@ -671,6 +724,8 @@ export default function App() {
           makerWorldUrl: payload.makerWorldUrl,
           hours: payload.hours,
           grams: payload.grams,
+          manualPrice: Boolean(payload.manualPrice),
+          colors: cleanColors,
           ownerId: user.uid,
           updatedAt: serverTimestamp(),
         });
@@ -690,6 +745,8 @@ export default function App() {
           grams: payload.grams,
           clicks: 0,
           searches: 0,
+          manualPrice: Boolean(payload.manualPrice),
+          colors: cleanColors,
           ownerId: user.uid,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
@@ -730,7 +787,9 @@ export default function App() {
     }
   };
 
-  const handleSavePricingSettings = async (next: PricingSettings) => {
+  const handleSavePricingSettings = async (
+    next: PricingSettings,
+  ): Promise<number> => {
     if (!user || !isOwner) {
       throw new Error('Faça login como administrador para salvar.');
     }
@@ -750,6 +809,47 @@ export default function App() {
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, 'settings/pricing');
     }
+
+    const candidates = firestoreProducts.filter(
+      (p) => !p.manualPrice && (p.hours > 0 || p.grams > 0),
+    );
+    const updates: { id: string; price: number; oldPrice: number }[] = [];
+
+    for (const p of candidates) {
+      const adjusted = calculateAdjustedProductPrices(p, next);
+      if (
+        Math.abs(adjusted.price - p.price) >= 0.01 ||
+        Math.abs(adjusted.oldPrice - p.oldPrice) >= 0.01
+      ) {
+        updates.push({
+          id: p.id,
+          price: adjusted.price,
+          oldPrice: adjusted.oldPrice,
+        });
+      }
+    }
+
+    if (updates.length > 0) {
+      try {
+        for (let i = 0; i < updates.length; i += 400) {
+          const chunk = updates.slice(i, i + 400);
+          const batch = writeBatch(db);
+          for (const item of chunk) {
+            batch.update(doc(db, 'products', item.id), {
+              price: item.price,
+              oldPrice: item.oldPrice,
+              ownerId: user.uid,
+              updatedAt: serverTimestamp(),
+            });
+          }
+          await batch.commit();
+        }
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, 'products');
+      }
+    }
+
+    return updates.length;
   };
 
   const handleDeleteAllProducts = async () => {
@@ -771,6 +871,121 @@ export default function App() {
     }
   };
 
+  // Category CRUD (persisted in Firestore /categories/{categoryId})
+  const ensureCategoriesMaterialized = async (): Promise<CategoryItem[]> => {
+    if (firestoreCategories.length > 0) {
+      return categories;
+    }
+    const batch = writeBatch(db);
+    for (const def of DEFAULT_CATEGORIES) {
+      batch.set(doc(db, 'categories', def.id), {
+        label: def.label,
+        order: def.order,
+        icon: def.icon || '',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+    return DEFAULT_CATEGORIES;
+  };
+
+  const handleCreateCategory = async (label: string, icon: string) => {
+    if (!user || !isOwner) {
+      throw new Error('Faça login como administrador para editar seções.');
+    }
+    const trimmed = label.trim().slice(0, 60);
+    if (!trimmed) {
+      throw new Error('Digite o nome da nova seção.');
+    }
+    if (RESERVED_SECTION_NAMES.has(normalizeSectionName(trimmed))) {
+      throw new Error('Destaques e Ofertas são automáticos e fixos no menu.');
+    }
+    const cleanIcon = icon.trim().slice(0, 40);
+    const categoryId = sanitizeIdSlug(trimmed);
+    try {
+      const current = await ensureCategoriesMaterialized();
+      const maxOrder = current.reduce((max, c) => Math.max(max, c.order), -1);
+      await setDoc(doc(db, 'categories', categoryId), {
+        label: trimmed,
+        order: maxOrder + 1,
+        icon: cleanIcon,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `categories/${categoryId}`);
+    }
+  };
+
+  const handleUpdateCategory = async (id: string, label: string, icon: string) => {
+    if (!user || !isOwner) {
+      throw new Error('Faça login como administrador para editar seções.');
+    }
+    const trimmed = label.trim().slice(0, 60);
+    if (!trimmed) {
+      throw new Error('O nome da seção não pode ficar vazio.');
+    }
+    if (RESERVED_SECTION_NAMES.has(normalizeSectionName(trimmed))) {
+      throw new Error('Destaques e Ofertas são automáticos e fixos no menu.');
+    }
+    const cleanIcon = icon.trim().slice(0, 40);
+    try {
+      await ensureCategoriesMaterialized();
+      await updateDoc(doc(db, 'categories', id), {
+        label: trimmed,
+        icon: cleanIcon,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `categories/${id}`);
+    }
+  };
+
+  const handleMoveCategory = async (id: string, direction: 'up' | 'down') => {
+    if (!user || !isOwner) {
+      throw new Error('Faça login como administrador para reordenar seções.');
+    }
+    try {
+      const current = [...(await ensureCategoriesMaterialized())].sort(
+        (a, b) => a.order - b.order || a.label.localeCompare(b.label, 'pt-BR'),
+      );
+      const index = current.findIndex((c) => c.id === id);
+      const swapIndex = direction === 'up' ? index - 1 : index + 1;
+      if (index === -1 || swapIndex < 0 || swapIndex >= current.length) return;
+
+      const reordered = [...current];
+      const [moved] = reordered.splice(index, 1);
+      reordered.splice(swapIndex, 0, moved);
+
+      const batch = writeBatch(db);
+      reordered.forEach((cat, idx) => {
+        batch.update(doc(db, 'categories', cat.id), {
+          order: idx,
+          updatedAt: serverTimestamp(),
+        });
+      });
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, 'categories');
+    }
+  };
+
+  const handleDeleteCategory = async (id: string) => {
+    if (!user || !isOwner) {
+      throw new Error('Faça login como administrador para remover seções.');
+    }
+    try {
+      await ensureCategoriesMaterialized();
+      await deleteDoc(doc(db, 'categories', id));
+      if (activeSection === id) {
+        setActiveSection('Destaques');
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `categories/${id}`);
+    }
+  };
+
   const handleOwnerTabSelect = (tab: AdminTab) => {
     if (tab === 'novo') {
       setEditingProduct(null);
@@ -788,17 +1003,13 @@ export default function App() {
           ? isOwner
             ? 'Pedidos recebidos'
             : 'Meus pedidos'
-          : SECTION_MENU_LABELS[activeSection];
+          : getCategoryLabel(activeSection, categories);
 
   const isOfertasEmptyContext =
-    !isSearching &&
-    (activeSection === 'Ofertas' ||
-      (activeSection === 'Destaques' && destaquesTab === 'ofertas'));
+    !isSearching && activeSection === 'Ofertas';
 
   const showRank =
-    !isSearching &&
-    activeSection === 'Destaques' &&
-    (destaquesTab === 'clicados' || destaquesTab === 'procurados');
+    !isSearching && activeSection === 'Destaques';
 
   const counterType: 'clicks' | 'searches' =
     !isSearching &&
@@ -812,10 +1023,13 @@ export default function App() {
       <SidebarNav
         activeSection={activeSection}
         onSelectSection={handleSelectSection}
+        categories={categories}
         offerCount={offerCount}
         sectionCounts={sectionCounts}
         ordersCount={orders.length}
         isOwner={isOwner}
+        isManagingCategories={isOwner && adminTab === 'secoes'}
+        onManageCategoriesClick={() => setAdminTab('secoes')}
         userEmail={user?.email || null}
         userName={userProfile?.displayName || user?.displayName || null}
         authError={authError}
@@ -843,16 +1057,21 @@ export default function App() {
           {isOwner && adminTab === 'anuncios' ? (
             <AdminListingsView
               products={products}
+              categories={categories}
+              pricingSettings={pricingSettings}
               onEdit={(prod) => {
                 setEditingProduct(prod);
                 setAdminTab('novo');
               }}
+              onManageCategories={() => setAdminTab('secoes')}
               onClose={() => setAdminTab('catalogo')}
             />
           ) : isOwner && adminTab === 'novo' ? (
             <AdminProductFormView
               editingProduct={editingProduct}
+              categories={categories}
               pricingSettings={pricingSettings}
+              onManageCategories={() => setAdminTab('secoes')}
               onSave={handleSaveProduct}
               onDelete={handleDeleteProduct}
               onClose={() => {
@@ -864,8 +1083,24 @@ export default function App() {
             <AdminPricingView
               settings={pricingSettings}
               productCount={products.length}
+              autoAdjustedCount={
+                products.filter(
+                  (p) => !p.manualPrice && (p.hours > 0 || p.grams > 0),
+                ).length
+              }
+              manualCount={products.filter((p) => Boolean(p.manualPrice)).length}
               onSaveSettings={handleSavePricingSettings}
               onDeleteAllProducts={handleDeleteAllProducts}
+              onClose={() => setAdminTab('catalogo')}
+            />
+          ) : isOwner && adminTab === 'secoes' ? (
+            <AdminCategoriesView
+              categories={categories}
+              sectionCounts={sectionCounts}
+              onCreateCategory={handleCreateCategory}
+              onUpdateCategory={handleUpdateCategory}
+              onMoveCategory={handleMoveCategory}
+              onDeleteCategory={handleDeleteCategory}
               onClose={() => setAdminTab('catalogo')}
             />
           ) : activeSection === 'MeusPedidos' && user && !isSearching ? (
@@ -891,7 +1126,6 @@ export default function App() {
                       [
                         { id: 'clicados', label: 'Mais clicados' },
                         { id: 'procurados', label: 'Mais procurados' },
-                        { id: 'ofertas', label: 'Ofertas' },
                       ] as { id: DestaquesTab; label: string }[]
                     ).map((tab) => {
                       const active = destaquesTab === tab.id;
@@ -963,6 +1197,7 @@ export default function App() {
                     <ProductCard
                       key={product.id}
                       product={product}
+                      sectionLabel={getCategoryLabel(product.section, categories)}
                       rank={showRank ? index + 1 : undefined}
                       counterType={counterType}
                       counterValue={
@@ -989,6 +1224,7 @@ export default function App() {
 
       <ProductDetailModal
         product={selectedProduct}
+        categories={categories}
         userProfile={userProfile}
         isSignedIn={Boolean(user)}
         onSaveOrder={handleSaveOrder}

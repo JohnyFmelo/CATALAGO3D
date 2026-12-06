@@ -1,24 +1,30 @@
 import {
-  Calculator,
   Camera,
+  Check,
   ClipboardPaste,
   Download,
   Loader2,
+  Lock,
+  Palette,
+  RefreshCw,
   Star,
   Trash2,
+  TrendingDown,
+  TrendingUp,
   X,
 } from 'lucide-react';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  CategoryItem,
   FilamentMaterial,
-  PRODUCT_SECTIONS,
   PricingSettings,
   Product,
   ProductSection,
-  SECTION_MENU_LABELS,
+  getCategoryLabel,
 } from '../types/catalog';
 import { resizeDataUrl, resizeImageFile } from '../utils/imageResize';
 import {
+  calculateProductProfitability,
   calculateSuggestedOldPrice,
   calculateSuggestedPrice,
   formatBRL,
@@ -26,11 +32,18 @@ import {
   getDiscountPercent,
   parseDurationToHours,
 } from '../utils/pricing';
+import {
+  PRODUCT_COLOR_OPTIONS,
+  getProductColorVisual,
+  normalizeProductColors,
+} from '../utils/productColors';
 import { ProductVisual } from './ProductVisual';
 
 interface AdminProductFormViewProps {
   editingProduct: Product | null;
+  categories: CategoryItem[];
   pricingSettings: PricingSettings;
+  onManageCategories?: () => void;
   onSave: (data: {
     id?: string;
     name: string;
@@ -45,6 +58,8 @@ interface AdminProductFormViewProps {
     makerWorldUrl: string;
     hours: number;
     grams: number;
+    manualPrice: boolean;
+    colors: string[];
   }) => Promise<void>;
   onDelete: (productId: string) => Promise<void>;
   onClose: () => void;
@@ -52,61 +67,49 @@ interface AdminProductFormViewProps {
 
 export function AdminProductFormView({
   editingProduct,
+  categories,
   pricingSettings,
+  onManageCategories,
   onSave,
   onDelete,
   onClose,
 }: AdminProductFormViewProps) {
   const isEditing = Boolean(editingProduct);
+  const defaultSectionId = categories[0]?.id || 'Natal';
 
   const [makerWorldUrl, setMakerWorldUrl] = useState('');
   const [fetchStatus, setFetchStatus] = useState('');
   const [isFetchingUrl, setIsFetchingUrl] = useState(false);
 
   const [name, setName] = useState('');
-  const [section, setSection] = useState<ProductSection>('Natal');
+  const [section, setSection] = useState<ProductSection>(defaultSectionId);
   const [material, setMaterial] = useState<FilamentMaterial>('PLA');
   const [hoursStr, setHoursStr] = useState('');
   const [gramsStr, setGramsStr] = useState('');
   const [priceStr, setPriceStr] = useState('');
   const [oldPriceStr, setOldPriceStr] = useState('');
+  const [manualPrice, setManualPrice] = useState(false);
   const [emoji, setEmoji] = useState('📦');
   const [description, setDescription] = useState('');
+  const [selectedColors, setSelectedColors] = useState<string[]>([]);
   const [photos, setPhotos] = useState<string[]>([]);
   const [coverIndex, setCoverIndex] = useState(0);
   const [photoStatus, setPhotoStatus] = useState('Nenhuma foto selecionada');
   const [isDraggingPhoto, setIsDraggingPhoto] = useState(false);
   const [saveStatus, setSaveStatus] = useState('');
-  const [suggestionSummary, setSuggestionSummary] = useState<{
-    cost: number;
-    suggestedPrice: number;
-    suggestedOldPrice: number;
-    suggestedDiscountPercent: number | null;
-    materialCost: number;
-    energyCost: number;
-    machineCost: number;
-    errorCost: number;
-    packagingCost: number;
-    usedWeightGrams: number;
-    estimatedByTime: boolean;
-    material: FilamentMaterial;
-  } | null>(null);
-  const [suggestionError, setSuggestionError] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
     setFetchStatus('');
     setIsFetchingUrl(false);
-    setSuggestionSummary(null);
-    setSuggestionError('');
     setSaveStatus('');
     setConfirmDelete(false);
 
     if (editingProduct) {
       setMakerWorldUrl(editingProduct.makerWorldUrl || '');
       setName(editingProduct.name || '');
-      setSection(editingProduct.section || 'Natal');
+      setSection(editingProduct.section || defaultSectionId);
       setMaterial(editingProduct.material === 'PETG' ? 'PETG' : 'PLA');
       setHoursStr(formatHoursToHHMM(editingProduct.hours));
       setGramsStr(editingProduct.grams > 0 ? String(editingProduct.grams) : '');
@@ -114,8 +117,10 @@ export function AdminProductFormView({
       setOldPriceStr(
         editingProduct.oldPrice > 0 ? String(editingProduct.oldPrice) : '',
       );
+      setManualPrice(Boolean(editingProduct.manualPrice));
       setEmoji(editingProduct.emoji || '📦');
       setDescription(editingProduct.description || '');
+      setSelectedColors(normalizeProductColors(editingProduct.colors));
 
       const merged: string[] = [];
       if (editingProduct.photo) merged.push(editingProduct.photo);
@@ -134,19 +139,21 @@ export function AdminProductFormView({
     } else {
       setMakerWorldUrl('');
       setName('');
-      setSection('Natal');
+      setSection(defaultSectionId);
       setMaterial('PLA');
       setHoursStr('');
       setGramsStr('');
       setPriceStr('');
       setOldPriceStr('');
+      setManualPrice(false);
       setEmoji('📦');
       setDescription('');
+      setSelectedColors([]);
       setPhotos([]);
       setCoverIndex(0);
       setPhotoStatus('Nenhuma foto selecionada');
     }
-  }, [editingProduct]);
+  }, [editingProduct, defaultSectionId]);
 
   const processIncomingFiles = useCallback(async (files: File[]) => {
     const imageFiles = files.filter((f) => f.type.startsWith('image/'));
@@ -243,11 +250,28 @@ export function AdminProductFormView({
     return () => window.removeEventListener('paste', handleWindowPaste);
   }, [processIncomingFiles]);
 
-  const parseNum = (val: string): number => {
+  const parseNum = useCallback((val: string): number => {
     const normalized = val.replace(',', '.').trim();
     const n = Number(normalized);
     return Number.isFinite(n) ? n : 0;
-  };
+  }, []);
+
+  const liveSuggestion = useMemo(() => {
+    const hours = parseDurationToHours(hoursStr);
+    const grams = parseNum(gramsStr);
+    if (hours <= 0 && grams <= 0) return null;
+    return calculateSuggestedPrice(hours, grams, material, pricingSettings);
+  }, [hoursStr, gramsStr, material, pricingSettings, parseNum]);
+
+  const liveProfitability = useMemo(() => {
+    const hours = parseDurationToHours(hoursStr);
+    const grams = parseNum(gramsStr);
+    const price = parseNum(priceStr);
+    return calculateProductProfitability(
+      { hours, grams, material, price },
+      pricingSettings,
+    );
+  }, [hoursStr, gramsStr, material, priceStr, pricingSettings, parseNum]);
 
   const handleFetchMakerWorld = async () => {
     const trimmed = makerWorldUrl.trim();
@@ -340,32 +364,6 @@ export function AdminProductFormView({
     setHoursStr(parsed > 0 ? formatHoursToHHMM(parsed) : '');
   };
 
-  const handleCalculateSuggestion = () => {
-    const hours = parseDurationToHours(hoursStr);
-    const grams = parseNum(gramsStr);
-
-    if (hours <= 0 && grams <= 0) {
-      setSuggestionSummary(null);
-      setSuggestionError(
-        'Informe ao menos o tempo de produção (00:00) ou o peso em gramas.',
-      );
-      return;
-    }
-
-    setSuggestionError('');
-    const result = calculateSuggestedPrice(
-      hours,
-      grams,
-      material,
-      pricingSettings,
-    );
-    setSuggestionSummary(result);
-
-    if (!priceStr.trim()) {
-      setPriceStr(result.suggestedPrice.toFixed(2));
-    }
-  };
-
   const handlePhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     if (files.length > 0) {
@@ -447,6 +445,8 @@ export function AdminProductFormView({
         makerWorldUrl: makerWorldUrl.trim(),
         hours,
         grams,
+        manualPrice,
+        colors: normalizeProductColors(selectedColors),
       });
       setSaveStatus('Salvo!');
     } catch (err) {
@@ -557,23 +557,40 @@ export function AdminProductFormView({
           </div>
 
           <div className="space-y-1.5">
-            <label
-              htmlFor="field-section"
-              className="block text-xs font-medium text-zinc-600 dark:text-zinc-400"
-            >
-              Seção
-            </label>
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="field-section"
+                className="block text-xs font-medium text-zinc-600 dark:text-zinc-400"
+              >
+                Seção
+              </label>
+              {onManageCategories && (
+                <button
+                  type="button"
+                  onClick={onManageCategories}
+                  className="text-[11px] font-medium text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-50 underline underline-offset-2"
+                >
+                  Editar seções
+                </button>
+              )}
+            </div>
             <select
               id="field-section"
               value={section}
               onChange={(e) => setSection(e.target.value as ProductSection)}
               className={inputClass}
             >
-              {PRODUCT_SECTIONS.map((sec) => (
-                <option key={sec} value={sec}>
-                  {SECTION_MENU_LABELS[sec]}
+              {categories.map((cat) => (
+                <option key={cat.id} value={cat.id}>
+                  {cat.label}
                 </option>
               ))}
+              {section &&
+                !categories.some((cat) => cat.id === section) && (
+                  <option value={section}>
+                    {getCategoryLabel(section, categories)}
+                  </option>
+                )}
             </select>
           </div>
 
@@ -641,78 +658,115 @@ export function AdminProductFormView({
           </div>
         </div>
 
+        {/* Custo e lucratividade em tempo real */}
         <div className="p-4 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 space-y-3">
-          <div className="flex items-center justify-between gap-2 flex-wrap">
-            <button
-              type="button"
-              onClick={handleCalculateSuggestion}
-              className="min-h-[44px] px-4 py-2 rounded-xl bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-xs sm:text-sm font-medium flex items-center gap-2 hover:opacity-90 transition-opacity"
-            >
-              <Calculator className="w-4 h-4" />
-              <span>Calcular preço sugerido</span>
-            </button>
-
-            {suggestionSummary && (
-              <div className="flex items-center gap-2 flex-wrap">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setPriceStr(suggestionSummary.suggestedPrice.toFixed(2))
-                  }
-                  className="min-h-[40px] px-3 py-1.5 rounded-lg border border-zinc-900 dark:border-zinc-100 text-zinc-900 dark:text-zinc-100 text-xs font-semibold hover:bg-zinc-900/5 dark:hover:bg-zinc-100/10 transition-colors"
-                >
-                  Aplicar {formatBRL(suggestionSummary.suggestedPrice)}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!priceStr.trim()) {
-                      setPriceStr(suggestionSummary.suggestedPrice.toFixed(2));
-                    }
-                    setOldPriceStr(
-                      suggestionSummary.suggestedOldPrice.toFixed(2),
-                    );
-                  }}
-                  className="min-h-[40px] px-3 py-1.5 rounded-lg border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 text-xs font-semibold hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
-                >
-                  Aplicar antigo {formatBRL(suggestionSummary.suggestedOldPrice)}
-                </button>
-              </div>
-            )}
-          </div>
-
-          {suggestionError && (
-            <p className="text-xs text-rose-600 dark:text-rose-400">
-              {suggestionError}
+          {!liveSuggestion ? (
+            <p className="text-xs text-zinc-500 dark:text-zinc-400">
+              Informe o tempo de produção (00:00) ou o peso (g) para ver custo, preço sugerido e lucratividade em tempo real.
             </p>
-          )}
+          ) : (
+            <>
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="space-y-0.5">
+                  <p className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
+                    Cálculo em tempo real
+                  </p>
+                  <p className="font-mono-num text-sm font-semibold text-zinc-900 dark:text-zinc-50">
+                    Custo: {formatBRL(liveSuggestion.cost)} · Sugerido:{' '}
+                    {formatBRL(liveSuggestion.suggestedPrice)}
+                  </p>
+                </div>
 
-          {suggestionSummary && (
-            <div className="text-xs space-y-1 text-zinc-600 dark:text-zinc-400 font-mono-num">
-              <p className="font-semibold text-sm text-zinc-900 dark:text-zinc-50">
-                Preço sugerido: {formatBRL(suggestionSummary.suggestedPrice)}{' '}
-                · Antigo sugerido:{' '}
-                {formatBRL(suggestionSummary.suggestedOldPrice)}
-                {suggestionSummary.suggestedDiscountPercent
-                  ? ` (-${suggestionSummary.suggestedDiscountPercent}%)`
-                  : ''}{' '}
-                · Custo total: {formatBRL(suggestionSummary.cost)}
-              </p>
-              <p>
-                {suggestionSummary.material} ({suggestionSummary.usedWeightGrams} g):{' '}
-                {formatBRL(suggestionSummary.materialCost)} · Energia Cuiabá:{' '}
-                {formatBRL(suggestionSummary.energyCost)} · Máquina:{' '}
-                {formatBRL(suggestionSummary.machineCost)}
-              </p>
-              <p>
-                Taxa de erros ({pricingSettings.errorRatePercent}%):{' '}
-                {formatBRL(suggestionSummary.errorCost)} · Embalagem:{' '}
-                {formatBRL(suggestionSummary.packagingCost)}
-                {suggestionSummary.estimatedByTime
-                  ? ' · peso estimado pelo tempo'
-                  : ''}
-              </p>
-            </div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPriceStr(liveSuggestion.suggestedPrice.toFixed(2));
+                      setManualPrice(false);
+                    }}
+                    className="min-h-[38px] px-3 py-1.5 rounded-lg bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-xs font-semibold hover:opacity-90 transition-opacity"
+                  >
+                    Aplicar {formatBRL(liveSuggestion.suggestedPrice)}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!priceStr.trim()) {
+                        setPriceStr(liveSuggestion.suggestedPrice.toFixed(2));
+                        setManualPrice(false);
+                      }
+                      setOldPriceStr(
+                        liveSuggestion.suggestedOldPrice.toFixed(2),
+                      );
+                    }}
+                    className="min-h-[38px] px-3 py-1.5 rounded-lg border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 text-xs font-semibold hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+                  >
+                    Aplicar antigo {formatBRL(liveSuggestion.suggestedOldPrice)}
+                  </button>
+                </div>
+              </div>
+
+              {liveProfitability && (
+                <div
+                  className={`p-3 rounded-xl border flex items-center justify-between gap-3 flex-wrap ${
+                    liveProfitability.profit > 0
+                      ? 'bg-emerald-50/70 dark:bg-emerald-950/25 border-emerald-200 dark:border-emerald-900/60 text-emerald-900 dark:text-emerald-200'
+                      : liveProfitability.profit < 0
+                        ? 'bg-rose-50/70 dark:bg-rose-950/25 border-rose-200 dark:border-rose-900/60 text-rose-900 dark:text-rose-200'
+                        : 'bg-amber-50/70 dark:bg-amber-950/25 border-amber-200 dark:border-amber-900/60 text-amber-900 dark:text-amber-200'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    {liveProfitability.profit >= 0 ? (
+                      <TrendingUp className="w-4 h-4 shrink-0" />
+                    ) : (
+                      <TrendingDown className="w-4 h-4 shrink-0" />
+                    )}
+                    <div>
+                      <p className="text-[11px] font-medium opacity-80">
+                        Lucratividade da venda
+                      </p>
+                      <p className="font-mono-num text-sm sm:text-base font-bold">
+                        {liveProfitability.profit >= 0 ? '+' : ''}
+                        {formatBRL(liveProfitability.profit)}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-4 font-mono-num text-xs">
+                    <div>
+                      <span className="block opacity-75">Margem venda</span>
+                      <span className="font-semibold">
+                        {liveProfitability.marginPercent.toFixed(1)}%
+                      </span>
+                    </div>
+                    <div>
+                      <span className="block opacity-75">Sobre custo</span>
+                      <span className="font-semibold">
+                        {liveProfitability.markupPercent.toFixed(1)}%
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className="text-[11px] space-y-0.5 text-zinc-500 dark:text-zinc-400 font-mono-num">
+                <p>
+                  {liveSuggestion.material} ({liveSuggestion.usedWeightGrams} g):{' '}
+                  {formatBRL(liveSuggestion.materialCost)} · Energia Cuiabá:{' '}
+                  {formatBRL(liveSuggestion.energyCost)} · Máquina:{' '}
+                  {formatBRL(liveSuggestion.machineCost)}
+                </p>
+                <p>
+                  Taxa de erros ({pricingSettings.errorRatePercent}%):{' '}
+                  {formatBRL(liveSuggestion.errorCost)} · Embalagem:{' '}
+                  {formatBRL(liveSuggestion.packagingCost)}
+                  {liveSuggestion.estimatedByTime
+                    ? ' · peso estimado pelo tempo'
+                    : ''}
+                </p>
+              </div>
+            </>
           )}
         </div>
 
@@ -731,10 +785,32 @@ export function AdminProductFormView({
               min="0.01"
               required
               value={priceStr}
-              onChange={(e) => setPriceStr(e.target.value)}
+              onChange={(e) => {
+                setPriceStr(e.target.value);
+                if (isEditing) {
+                  setManualPrice(true);
+                }
+              }}
               placeholder="49.90"
               className={`${inputClass} font-mono-num`}
             />
+            <button
+              type="button"
+              onClick={() => setManualPrice((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 pt-0.5 text-left"
+            >
+              {manualPrice ? (
+                <>
+                  <Lock className="w-3 h-3 shrink-0 text-amber-600 dark:text-amber-400" />
+                  <span>Preço fixo (editado)</span>
+                </>
+              ) : (
+                <>
+                  <RefreshCw className="w-3 h-3 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  <span>Ajusta com novos custos</span>
+                </>
+              )}
+            </button>
           </div>
 
           <div className="space-y-1.5">
@@ -757,7 +833,7 @@ export function AdminProductFormView({
             {(() => {
               const basePrice =
                 parseNum(priceStr) ||
-                (suggestionSummary ? suggestionSummary.suggestedPrice : 0);
+                (liveSuggestion ? liveSuggestion.suggestedPrice : 0);
               if (basePrice <= 0) return null;
               const suggestedOld = calculateSuggestedOldPrice(basePrice);
               const suggestedPct = getDiscountPercent(basePrice, suggestedOld);
@@ -827,6 +903,113 @@ export function AdminProductFormView({
             placeholder="Material, dimensões, detalhes de fixação ou uso..."
             className={`${inputClass} min-h-[92px] resize-y`}
           />
+        </div>
+
+        {/* Cores disponíveis */}
+        <div className="p-4 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 space-y-3">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2">
+              <Palette className="w-4 h-4 text-zinc-600 dark:text-zinc-400" />
+              <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">
+                Cores disponíveis
+                {selectedColors.length > 0 ? ` (${selectedColors.length})` : ''}
+              </span>
+            </div>
+
+            {selectedColors.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setSelectedColors([])}
+                className="text-xs font-medium text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 underline underline-offset-2"
+              >
+                Limpar cores
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {PRODUCT_COLOR_OPTIONS.map((color) => {
+              const active = selectedColors.some(
+                (c) => c.toLowerCase() === color.name.toLowerCase(),
+              );
+              return (
+                <button
+                  key={color.name}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => {
+                    setSelectedColors((prev) => {
+                      const exists = prev.some(
+                        (c) => c.toLowerCase() === color.name.toLowerCase(),
+                      );
+                      if (exists) {
+                        return prev.filter(
+                          (c) => c.toLowerCase() !== color.name.toLowerCase(),
+                        );
+                      }
+                      if (prev.length >= 20) return prev;
+                      return [...prev, color.name];
+                    });
+                  }}
+                  className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-medium inline-flex items-center gap-2 transition-colors ${
+                    active
+                      ? 'bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-900 dark:border-zinc-100'
+                      : 'bg-white text-zinc-700 border-zinc-200 hover:border-zinc-400 dark:bg-zinc-900 dark:text-zinc-300 dark:border-zinc-800 dark:hover:border-zinc-600'
+                  }`}
+                >
+                  <span
+                    className={`w-3.5 h-3.5 rounded-full shrink-0 ${
+                      color.border
+                        ? 'border border-zinc-300 dark:border-zinc-600'
+                        : 'ring-1 ring-black/10 dark:ring-white/15'
+                    }`}
+                    style={{ backgroundColor: color.hex }}
+                  />
+                  <span>{color.name}</span>
+                  {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                </button>
+              );
+            })}
+
+            {selectedColors
+              .filter(
+                (c) =>
+                  !PRODUCT_COLOR_OPTIONS.some(
+                    (opt) => opt.name.toLowerCase() === c.toLowerCase(),
+                  ),
+              )
+              .map((customColor) => {
+                const visual = getProductColorVisual(customColor);
+                return (
+                  <button
+                    key={customColor}
+                    type="button"
+                    aria-pressed="true"
+                    onClick={() =>
+                      setSelectedColors((prev) =>
+                        prev.filter((c) => c !== customColor),
+                      )
+                    }
+                    className="min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-medium inline-flex items-center gap-2 bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-900 dark:border-zinc-100"
+                  >
+                    <span
+                      className="w-3.5 h-3.5 rounded-full shrink-0 border border-zinc-300 dark:border-zinc-600"
+                      style={{ backgroundColor: visual.hex }}
+                    />
+                    <span>{customColor}</span>
+                    <Check className="w-3.5 h-3.5 shrink-0" />
+                  </button>
+                );
+              })}
+          </div>
+
+          <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+            {selectedColors.length === 0
+              ? 'Opcional: selecione as cores disponíveis para este produto.'
+              : selectedColors.length === 1
+                ? `Cor única (${selectedColors[0]}): enviada automaticamente no pedido sem exigir seleção.`
+                : `${selectedColors.length} cores selecionadas: o cliente precisará escolher uma cor antes de enviar no WhatsApp.`}
+          </p>
         </div>
 
         {/* Fotos integradas na mesma coluna de informações com suporte a Ctrl+V */}

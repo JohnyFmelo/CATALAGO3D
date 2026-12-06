@@ -37,7 +37,17 @@ service cloud.firestore {
     }
 
     function isValidSection(section) {
-      return section in ['Natal', 'Playstation', 'Starlink', 'DJI', 'FIMI'];
+      return isValidId(section);
+    }
+
+    function isValidCategory(data) {
+      return data.keys().hasAll(['label', 'order', 'createdAt', 'updatedAt'])
+      && data.keys().hasOnly(['label', 'order', 'icon', 'createdAt', 'updatedAt'])
+      && data.label is string && data.label.size() >= 1 && data.label.size() <= 60
+      && data.order is number && data.order >= 0 && data.order <= 10000
+      && (!('icon' in data) || (data.icon is string && data.icon.size() <= 40))
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
     }
 
     function isValidMaterial(material) {
@@ -50,6 +60,12 @@ service cloud.firestore {
         && (photos.size() == 0 || (photos[0] is string && photos[0].size() <= 140000));
     }
 
+    function isValidColorsList(colors) {
+      return colors is list
+        && colors.size() <= 20
+        && (colors.size() == 0 || (colors[0] is string && colors[0].size() >= 1 && colors[0].size() <= 40));
+    }
+
     function isValidProduct(data) {
       return data.keys().hasAll([
         'name', 'section', 'material', 'price', 'oldPrice', 'emoji', 'description',
@@ -59,7 +75,7 @@ service cloud.firestore {
       && data.keys().hasOnly([
         'name', 'section', 'material', 'price', 'oldPrice', 'emoji', 'description',
         'photo', 'photos', 'makerWorldUrl', 'hours', 'grams', 'clicks', 'searches',
-        'ownerId', 'createdAt', 'updatedAt'
+        'manualPrice', 'colors', 'ownerId', 'createdAt', 'updatedAt'
       ])
       && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
       && data.section is string && isValidSection(data.section)
@@ -75,6 +91,8 @@ service cloud.firestore {
       && data.grams is number && data.grams >= 0 && data.grams <= 50000
       && data.clicks is number && data.clicks >= 0 && data.clicks <= 10000000
       && data.searches is number && data.searches >= 0 && data.searches <= 10000000
+      && (!('manualPrice' in data) || data.manualPrice is bool)
+      && (!('colors' in data) || isValidColorsList(data.colors))
       && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
       && data.createdAt is timestamp
       && data.updatedAt is timestamp;
@@ -173,6 +191,24 @@ service cloud.firestore {
       && data.createdAt is timestamp;
     }
 
+    // Public catalog categories (admin-editable sidebar options)
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId);
+      allow list: if true;
+      allow create: if isAdmin()
+        && isValidId(categoryId)
+        && isValidCategory(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(categoryId)
+        && isValidCategory(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'order', 'icon', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(categoryId);
+    }
+
     // Public catalog products
     match /products/{productId} {
       allow get: if isValidId(productId);
@@ -192,7 +228,7 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'name', 'section', 'material', 'price', 'oldPrice', 'emoji', 'description',
           'photo', 'photos', 'makerWorldUrl', 'hours', 'grams', 'clicks', 'searches',
-          'ownerId', 'updatedAt'
+          'manualPrice', 'colors', 'ownerId', 'updatedAt'
         ]);
       allow delete: if isAdmin() && isValidId(productId);
     }

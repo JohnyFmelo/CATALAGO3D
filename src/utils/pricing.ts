@@ -1,4 +1,4 @@
-import { FilamentMaterial, PricingSettings } from '../types/catalog';
+import { FilamentMaterial, PricingSettings, Product } from '../types/catalog';
 
 export function formatBRL(value: number): string {
   const safe = Number.isFinite(value) ? value : 0;
@@ -15,7 +15,7 @@ export function getDiscountPercent(price: number, oldPrice?: number): number | n
     return null;
   }
   const pct = Math.round(((oldPrice - price) / oldPrice) * 100);
-  return pct > 0 ? pct : null;
+  return pct > 0 ? pct : 1;
 }
 
 export function formatHoursToHHMM(hours: number): string {
@@ -129,4 +129,68 @@ export function calculateSuggestedPrice(
     usedWeightGrams: Math.round(usedWeightGrams * 10) / 10,
     estimatedByTime,
   };
+}
+
+export interface ProductProfitability {
+  cost: number;
+  profit: number;
+  marginPercent: number;
+  markupPercent: number;
+}
+
+export function calculateProductProfitability(
+  params: {
+    hours: number;
+    grams: number;
+    material: FilamentMaterial;
+    price: number;
+  },
+  settings: PricingSettings,
+): ProductProfitability | null {
+  if ((params.hours <= 0 && params.grams <= 0) || params.price <= 0) {
+    return null;
+  }
+  const calc = calculateSuggestedPrice(
+    params.hours,
+    params.grams,
+    params.material,
+    settings,
+  );
+  const profit = Math.round((params.price - calc.cost) * 100) / 100;
+  const marginPercent = Math.round((profit / params.price) * 1000) / 10;
+  const markupPercent =
+    calc.cost > 0 ? Math.round((profit / calc.cost) * 1000) / 10 : 0;
+  return {
+    cost: calc.cost,
+    profit,
+    marginPercent,
+    markupPercent,
+  };
+}
+
+export function calculateAdjustedProductPrices(
+  product: Pick<Product, 'hours' | 'grams' | 'material' | 'price' | 'oldPrice'>,
+  nextSettings: PricingSettings,
+): { price: number; oldPrice: number } {
+  const { suggestedPrice } = calculateSuggestedPrice(
+    product.hours,
+    product.grams,
+    product.material,
+    nextSettings,
+  );
+  let nextOldPrice = 0;
+  if (
+    product.oldPrice > 0 &&
+    product.price > 0 &&
+    product.oldPrice > product.price
+  ) {
+    const ratio = product.oldPrice / product.price;
+    const rawOld = suggestedPrice * ratio;
+    const roundedOld = Math.ceil(rawOld - 0.9 - 1e-9) + 0.9;
+    nextOldPrice = Math.max(
+      calculateSuggestedOldPrice(suggestedPrice),
+      Math.round(roundedOld * 100) / 100,
+    );
+  }
+  return { price: suggestedPrice, oldPrice: nextOldPrice };
 }

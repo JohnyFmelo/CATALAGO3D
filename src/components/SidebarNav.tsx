@@ -1,20 +1,33 @@
-import { LogIn, LogOut, Menu, Moon, Package, Search, ShieldCheck, Sun, User as UserIcon, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
 import {
-  NavSection,
-  PRODUCT_SECTIONS,
-  ProductSection,
-  SECTION_MENU_LABELS,
-} from '../types/catalog';
+  LogIn,
+  LogOut,
+  Menu,
+  Moon,
+  Package,
+  Pencil,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  Sun,
+  Tag,
+  User as UserIcon,
+  X,
+} from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { CategoryItem, NavSection } from '../types/catalog';
+import { CategoryIcon } from '../utils/categoryIcons';
 import { BrandLogo } from './BrandLogo';
 
 interface SidebarNavProps {
   activeSection: NavSection;
   onSelectSection: (section: NavSection) => void;
+  categories: CategoryItem[];
   offerCount: number;
-  sectionCounts: Record<ProductSection, number>;
+  sectionCounts: Record<string, number>;
   ordersCount: number;
   isOwner: boolean;
+  isManagingCategories?: boolean;
+  onManageCategoriesClick?: () => void;
   userEmail: string | null;
   userName: string | null;
   authError: string | null;
@@ -29,10 +42,13 @@ interface SidebarNavProps {
 export function SidebarNav({
   activeSection,
   onSelectSection,
+  categories,
   offerCount,
   sectionCounts,
   ordersCount,
   isOwner,
+  isManagingCategories = false,
+  onManageCategoriesClick,
   userEmail,
   userName,
   authError,
@@ -62,15 +78,22 @@ export function SidebarNav({
     return () => window.removeEventListener('keydown', handleKey);
   }, [drawerOpen]);
 
-  const navItems: { id: NavSection; label: string; count?: number }[] = [
+  const fixedItems: { id: NavSection; label: string; count?: number }[] = [
     { id: 'Destaques', label: 'Destaques' },
     { id: 'Ofertas', label: 'Ofertas', count: offerCount },
-    ...PRODUCT_SECTIONS.map((sec) => ({
-      id: sec,
-      label: SECTION_MENU_LABELS[sec],
-      count: sectionCounts[sec] || 0,
-    })),
   ];
+
+  const categoryItems: {
+    id: NavSection;
+    label: string;
+    icon?: string;
+    count: number;
+  }[] = categories.map((cat) => ({
+    id: cat.id,
+    label: cat.label,
+    icon: cat.icon,
+    count: sectionCounts[cat.id] || 0,
+  }));
 
   const handleNavClick = (section: NavSection) => {
     onSelectSection(section);
@@ -101,8 +124,8 @@ export function SidebarNav({
         aria-label="Seções do catálogo"
         className="flex-1 overflow-y-auto px-3 py-4 space-y-1"
       >
-        {navItems.map((item) => {
-          const active = activeSection === item.id;
+        {fixedItems.map((item) => {
+          const active = !isManagingCategories && activeSection === item.id;
           return (
             <button
               key={item.id}
@@ -114,7 +137,14 @@ export function SidebarNav({
                   : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/80 dark:hover:text-zinc-50'
               }`}
             >
-              <span className="truncate">{item.label}</span>
+              <span className="flex items-center gap-2.5 min-w-0">
+                {item.id === 'Destaques' ? (
+                  <Sparkles className="w-4 h-4 shrink-0" />
+                ) : (
+                  <Tag className="w-4 h-4 shrink-0" />
+                )}
+                <span className="truncate">{item.label}</span>
+              </span>
               {typeof item.count === 'number' && (
                 <span
                   className={`font-mono-num text-xs shrink-0 ${
@@ -129,6 +159,61 @@ export function SidebarNav({
             </button>
           );
         })}
+
+        <div className="pt-2 mt-2 border-t border-zinc-200/80 dark:border-zinc-800/80 space-y-1">
+          {categoryItems.map((item) => {
+            const active = !isManagingCategories && activeSection === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => handleNavClick(item.id)}
+                className={`w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-sm font-medium flex items-center justify-between gap-2 transition-colors focus-visible:outline-2 focus-visible:outline-zinc-900 dark:focus-visible:outline-zinc-100 ${
+                  active
+                    ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 shadow-xs'
+                    : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/80 dark:hover:text-zinc-50'
+                }`}
+              >
+                <span className="flex items-center gap-2.5 min-w-0">
+                  {item.icon ? (
+                    <CategoryIcon name={item.icon} className="w-4 h-4 shrink-0" />
+                  ) : null}
+                  <span className="truncate">{item.label}</span>
+                </span>
+                <span
+                  className={`font-mono-num text-xs shrink-0 ${
+                    active
+                      ? 'text-white/75 dark:text-zinc-900/75'
+                      : 'text-zinc-400 dark:text-zinc-500'
+                  }`}
+                >
+                  {item.count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        {isOwner && onManageCategoriesClick && (
+          <div className="pt-2 mt-2 border-t border-zinc-200/80 dark:border-zinc-800/80">
+            <button
+              type="button"
+              onClick={() => {
+                onManageCategoriesClick();
+                setDrawerOpen(false);
+                setMobileSearchOpen(false);
+              }}
+              className={`w-full min-h-[42px] px-3.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2 transition-colors focus-visible:outline-2 focus-visible:outline-zinc-900 dark:focus-visible:outline-zinc-100 ${
+                isManagingCategories
+                  ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 shadow-xs'
+                  : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/80 dark:hover:text-zinc-50 border border-dashed border-zinc-300 dark:border-zinc-700'
+              }`}
+            >
+              <Pencil className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Seções de menu</span>
+            </button>
+          </div>
+        )}
 
         {userEmail && (
           <div className="pt-3 mt-3 border-t border-zinc-200 dark:border-zinc-800">

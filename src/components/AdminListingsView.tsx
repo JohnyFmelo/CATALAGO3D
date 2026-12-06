@@ -1,33 +1,74 @@
-import { ChevronRight, X } from 'lucide-react';
-import { Product, SECTION_MENU_LABELS } from '../types/catalog';
-import { formatBRL, getDiscountPercent } from '../utils/pricing';
+import {
+  ChevronRight,
+  Clock,
+  Lock,
+  Pencil,
+  Scale,
+  TrendingDown,
+  TrendingUp,
+  X,
+} from 'lucide-react';
+import {
+  CategoryItem,
+  PricingSettings,
+  Product,
+  getCategoryLabel,
+} from '../types/catalog';
+import {
+  calculateProductProfitability,
+  formatBRL,
+  formatHoursToHHMM,
+  getDiscountPercent,
+} from '../utils/pricing';
+import {
+  getProductColorVisual,
+  normalizeProductColors,
+} from '../utils/productColors';
 import { ProductVisual } from './ProductVisual';
 
 interface AdminListingsViewProps {
   products: Product[];
+  categories: CategoryItem[];
+  pricingSettings: PricingSettings;
   onEdit: (product: Product) => void;
+  onManageCategories?: () => void;
   onClose: () => void;
 }
 
 export function AdminListingsView({
   products,
+  categories,
+  pricingSettings,
   onEdit,
+  onManageCategories,
   onClose,
 }: AdminListingsViewProps) {
   return (
     <section className="max-w-3xl mx-auto space-y-5 pb-24">
-      <div className="flex items-center justify-between gap-4 pb-4 border-b border-zinc-200 dark:border-zinc-800">
+      <div className="flex items-center justify-between gap-3 pb-4 border-b border-zinc-200 dark:border-zinc-800">
         <h2 className="text-xl sm:text-2xl font-bold text-zinc-900 dark:text-zinc-50">
           Anúncios ({products.length})
         </h2>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Fechar"
-          className="min-w-[44px] min-h-[44px] rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-50 flex items-center justify-center hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
-        >
-          <X className="w-5 h-5" />
-        </button>
+        <div className="flex items-center gap-2">
+          {onManageCategories && (
+            <button
+              type="button"
+              onClick={onManageCategories}
+              className="min-h-[44px] px-3.5 py-2 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-zinc-800 dark:text-zinc-100 text-xs sm:text-sm font-medium flex items-center gap-1.5 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+              <span>Seções</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Fechar"
+            className="min-w-[44px] min-h-[44px] rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-50 flex items-center justify-center hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
       </div>
 
       {products.length === 0 ? (
@@ -40,12 +81,19 @@ export function AdminListingsView({
         <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl divide-y divide-zinc-200 dark:divide-zinc-800 overflow-hidden">
           {products.map((product) => {
             const discount = getDiscountPercent(product.price, product.oldPrice);
+            const profitInfo = calculateProductProfitability(
+              product,
+              pricingSettings,
+            );
+            const timeFormatted = formatHoursToHHMM(product.hours);
+            const productColors = normalizeProductColors(product.colors);
+
             return (
               <button
                 key={product.id}
                 type="button"
                 onClick={() => onEdit(product)}
-                className="w-full min-h-[68px] px-4 py-3 flex items-center gap-3.5 text-left hover:bg-zinc-50 dark:hover:bg-zinc-800/70 transition-colors focus-visible:outline-2 focus-visible:outline-zinc-900 dark:focus-visible:outline-zinc-100"
+                className="w-full min-h-[76px] px-4 py-3 flex items-center gap-3.5 text-left hover:bg-zinc-50 dark:hover:bg-zinc-800/70 transition-colors focus-visible:outline-2 focus-visible:outline-zinc-900 dark:focus-visible:outline-zinc-100"
               >
                 <ProductVisual
                   photo={product.photo}
@@ -55,14 +103,96 @@ export function AdminListingsView({
                   className="w-12 h-12 rounded-xl shrink-0"
                 />
 
-                <div className="flex-1 min-w-0">
+                <div className="flex-1 min-w-0 space-y-1">
                   <p className="text-sm sm:text-[15px] font-semibold text-zinc-900 dark:text-zinc-50 truncate">
                     {product.name}
                   </p>
                   <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
-                    {SECTION_MENU_LABELS[product.section]}
+                    {getCategoryLabel(product.section, categories)} ·{' '}
+                    {product.material || 'PLA'}
                     {discount !== null ? ` · -${discount}%` : ''}
                   </p>
+
+                  <div className="flex items-center gap-x-3 gap-y-1 flex-wrap text-[11px] font-mono-num text-zinc-600 dark:text-zinc-300 pt-0.5">
+                    <span
+                      title="Lucratividade"
+                      className={`inline-flex items-center gap-1 font-semibold ${
+                        !profitInfo
+                          ? 'text-zinc-400 dark:text-zinc-500 font-normal'
+                          : profitInfo.profit > 0
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : profitInfo.profit < 0
+                              ? 'text-rose-600 dark:text-rose-400'
+                              : 'text-amber-600 dark:text-amber-400'
+                      }`}
+                    >
+                      {profitInfo && profitInfo.profit < 0 ? (
+                        <TrendingDown className="w-3.5 h-3.5 shrink-0" />
+                      ) : (
+                        <TrendingUp className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                      <span>
+                        {profitInfo
+                          ? `${profitInfo.profit >= 0 ? '+' : ''}${formatBRL(profitInfo.profit)} (${profitInfo.marginPercent.toFixed(0)}%)`
+                          : '—'}
+                      </span>
+                    </span>
+
+                    <span
+                      title="Peso"
+                      className="inline-flex items-center gap-1 text-zinc-500 dark:text-zinc-400"
+                    >
+                      <Scale className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {product.grams > 0 ? `${product.grams} g` : '—'}
+                      </span>
+                    </span>
+
+                    <span
+                      title="Tempo de produção"
+                      className="inline-flex items-center gap-1 text-zinc-500 dark:text-zinc-400"
+                    >
+                      <Clock className="w-3.5 h-3.5 shrink-0" />
+                      <span>{timeFormatted || '—'}</span>
+                    </span>
+
+                    {product.manualPrice && (
+                      <span
+                        title="Preço fixo editado manualmente"
+                        className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400"
+                      >
+                        <Lock className="w-3 h-3 shrink-0" />
+                        <span>Fixo</span>
+                      </span>
+                    )}
+
+                    {productColors.length > 0 && (
+                      <span
+                        title={`Cores: ${productColors.join(', ')}`}
+                        className="inline-flex items-center gap-1"
+                      >
+                        {productColors.slice(0, 4).map((colorName) => {
+                          const visual = getProductColorVisual(colorName);
+                          return (
+                            <span
+                              key={colorName}
+                              className={`w-2.5 h-2.5 rounded-full ${
+                                visual.border
+                                  ? 'border border-zinc-300 dark:border-zinc-600'
+                                  : 'ring-1 ring-black/10 dark:ring-white/15'
+                              }`}
+                              style={{ backgroundColor: visual.hex }}
+                            />
+                          );
+                        })}
+                        {productColors.length > 4 && (
+                          <span className="text-[10px] text-zinc-400 dark:text-zinc-500">
+                            +{productColors.length - 4}
+                          </span>
+                        )}
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 <div className="shrink-0 flex items-center gap-2">
