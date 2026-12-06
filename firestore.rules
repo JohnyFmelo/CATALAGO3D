@@ -75,7 +75,7 @@ service cloud.firestore {
       && data.keys().hasOnly([
         'name', 'section', 'material', 'price', 'oldPrice', 'emoji', 'description',
         'photo', 'photos', 'makerWorldUrl', 'hours', 'grams', 'clicks', 'searches',
-        'manualPrice', 'colors', 'ownerId', 'createdAt', 'updatedAt'
+        'manualPrice', 'colors', 'ownerId', 'contactKey', 'createdAt', 'updatedAt'
       ])
       && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
       && data.section is string && isValidSection(data.section)
@@ -94,6 +94,7 @@ service cloud.firestore {
       && (!('manualPrice' in data) || data.manualPrice is bool)
       && (!('colors' in data) || isValidColorsList(data.colors))
       && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+      && (!('contactKey' in data) || data.contactKey in ['johny', 'karol'])
       && data.createdAt is timestamp
       && data.updatedAt is timestamp;
     }
@@ -217,6 +218,12 @@ service cloud.firestore {
         && isValidId(productId)
         && isValidProduct(incoming())
         && incoming().ownerId == request.auth.uid
+        && (
+          (request.auth.token.email == 'johny.f.melo@gmail.com' &&
+            incoming().contactKey == 'johny') ||
+          (request.auth.token.email == 'karoll06araujo@gmail.com' &&
+            incoming().contactKey == 'karol')
+        )
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isAdmin()
@@ -225,10 +232,14 @@ service cloud.firestore {
         && incoming().ownerId == request.auth.uid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
+        && (
+          !('contactKey' in existing()) ||
+          incoming().contactKey == existing().contactKey
+        )
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'name', 'section', 'material', 'price', 'oldPrice', 'emoji', 'description',
           'photo', 'photos', 'makerWorldUrl', 'hours', 'grams', 'clicks', 'searches',
-          'manualPrice', 'colors', 'ownerId', 'updatedAt'
+          'manualPrice', 'colors', 'ownerId', 'contactKey', 'updatedAt'
         ]);
       allow delete: if isAdmin() && isValidId(productId);
     }

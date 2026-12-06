@@ -14,29 +14,11 @@ import {
 } from '../utils/productColors';
 import { ProductVisual } from './ProductVisual';
 
-const WHATSAPP_NUMBER = '556598817661';
-
-function createPhotoFile(photoDataUrl: string, productName: string): File | null {
-  const match = photoDataUrl.match(/^data:(image\/[\w.+-]+);base64,(.+)$/);
-  if (!match) return null;
-
-  const mimeType = match[1];
-  const binary = atob(match[2]);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1) {
-    bytes[index] = binary.charCodeAt(index);
-  }
-
-  const extension = mimeType.split('/')[1]?.replace('jpeg', 'jpg') || 'jpg';
-  const safeName =
-    productName
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .replace(/[^a-zA-Z0-9_-]+/g, '-')
-      .replace(/^-+|-+$/g, '') || 'produto';
-
-  return new File([bytes], `${safeName}.${extension}`, { type: mimeType });
-}
+const WHATSAPP_NUMBERS_BY_CONTACT: Record<'johny' | 'karol', string> = {
+  johny: '556598817661',
+  karol: '556599031043',
+};
+const DEFAULT_WHATSAPP_NUMBER = WHATSAPP_NUMBERS_BY_CONTACT.johny;
 
 interface ProductDetailModalProps {
   product: Product | null;
@@ -129,8 +111,12 @@ export function ProductDetailModal({
     return lines.join('\n');
   };
 
-  const buildWhatsappUrl = () =>
-    `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(buildWhatsappMessage())}`;
+  const buildWhatsappUrl = () => {
+    const whatsappNumber =
+      (product.contactKey && WHATSAPP_NUMBERS_BY_CONTACT[product.contactKey]) ||
+      DEFAULT_WHATSAPP_NUMBER;
+    return `https://wa.me/${whatsappNumber}?text=${encodeURIComponent(buildWhatsappMessage())}`;
+  };
 
   const downloadMainPhoto = () => {
     const downloadLink = document.createElement('a');
@@ -151,34 +137,10 @@ export function ProductDetailModal({
     }
 
     if (product.photo) {
-      const photoFile = createPhotoFile(product.photo, product.name);
-      if (
-        photoFile &&
-        navigator.share &&
-        navigator.canShare?.({ files: [photoFile] })
-      ) {
-        e.preventDefault();
-        setShareNotice('');
-        void navigator
-          .share({
-            files: [photoFile],
-            title: `Pedido: ${product.name}`,
-            text: buildWhatsappMessage(),
-          })
-          .catch((error: unknown) => {
-            if (error instanceof DOMException && error.name === 'AbortError') {
-              return;
-            }
-            setShareNotice(
-              'Não foi possível abrir o compartilhamento. Tente novamente ou use outro navegador.',
-            );
-          });
-      } else {
-        setShareNotice(
-          'A conversa foi aberta e a foto principal foi baixada. Anexe a foto manualmente no WhatsApp.',
-        );
-        downloadMainPhoto();
-      }
+      setShareNotice(
+        'A conversa será aberta no WhatsApp deste anúncio. A foto foi baixada; anexe-a manualmente na conversa.',
+      );
+      downloadMainPhoto();
     }
 
     if (isSignedIn) {

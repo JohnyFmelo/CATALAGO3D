@@ -41,6 +41,7 @@ export interface Product {
   manualPrice?: boolean;
   colors?: string[];
   ownerId?: string;
+  contactKey?: 'johny' | 'karol';
   createdAt?: unknown;
   updatedAt?: unknown;
 }

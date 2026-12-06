@@ -20,7 +20,7 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { Search, X } from 'lucide-react';
+import { Instagram, Search, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AdminCategoriesView } from './components/AdminCategoriesView';
 import { AdminListingsView } from './components/AdminListingsView';
@@ -112,6 +112,15 @@ function sanitizeIdSlug(name: string): string {
   return `${base || 'peca'}-${suffix}`;
 }
 
+type ProductContactKey = 'johny' | 'karol';
+
+function getProductContactKey(email?: string | null): ProductContactKey | null {
+  const normalizedEmail = email?.trim().toLowerCase();
+  if (normalizedEmail === 'johny.f.melo@gmail.com') return 'johny';
+  if (normalizedEmail === 'karoll06araujo@gmail.com') return 'karol';
+  return null;
+}
+
 export default function App() {
   // Auth state
   const [user, setUser] = useState<User | null>(null);
@@ -129,6 +138,7 @@ export default function App() {
     DEFAULT_PRICING_SETTINGS,
   );
   const cleanedSamplesRef = useRef(false);
+  const migratedProductContactsRef = useRef(new Set<string>());
 
   // Storefront navigation & search
   const [activeSection, setActiveSection] = useState<NavSection>('Destaques');
@@ -311,6 +321,10 @@ export default function App() {
             manualPrice: Boolean(data.manualPrice),
             colors: normalizeProductColors(data.colors),
             ownerId: data.ownerId ? String(data.ownerId) : undefined,
+            contactKey:
+              data.contactKey === 'johny' || data.contactKey === 'karol'
+                ? data.contactKey
+                : undefined,
             createdAt: data.createdAt,
             updatedAt: data.updatedAt,
           };
@@ -325,6 +339,56 @@ export default function App() {
     );
     return unsub;
   }, []);
+
+  useEffect(() => {
+    if (!isOwner || !user || !productsLoaded) return;
+    const productsNeedingContact = firestoreProducts.filter(
+      (product) =>
+        !product.contactKey &&
+        product.ownerId === user.uid &&
+        !migratedProductContactsRef.current.has(product.id),
+    );
+    if (productsNeedingContact.length === 0) return;
+
+    productsNeedingContact.forEach((product) =>
+      migratedProductContactsRef.current.add(product.id),
+    );
+    const ownerIds = [
+      ...new Set(
+        productsNeedingContact
+          .map((product) => product.ownerId)
+          .filter((ownerId): ownerId is string => Boolean(ownerId)),
+      ),
+    ];
+
+    void Promise.all(
+      ownerIds.map(async (ownerId) => {
+        const profile = await getDoc(doc(db, 'users', ownerId));
+        return [
+          ownerId,
+          String(profile.data()?.email || '').trim().toLowerCase(),
+        ] as const;
+      }),
+    )
+      .then(async (profiles) => {
+        const emailByOwnerId = new Map(profiles);
+        await Promise.all(
+          productsNeedingContact.map(async (product) => {
+            const contactKey = product.ownerId
+              ? getProductContactKey(emailByOwnerId.get(product.ownerId))
+              : '';
+            if (!contactKey) return;
+            await updateDoc(doc(db, 'products', product.id), {
+              contactKey,
+              updatedAt: serverTimestamp(),
+            });
+          }),
+        );
+      })
+      .catch(() => {
+        // Legacy contact migration can be retried when an admin reloads.
+      });
+  }, [firestoreProducts, isOwner, productsLoaded, user]);
 
   // Customer / Admin orders listener
   useEffect(() => {
@@ -735,7 +799,32 @@ export default function App() {
     const existsInFirestore = payload.id
       ? firestoreProducts.some((p) => p.id === payload.id)
       : false;
+    const existingProduct = payload.id
+      ? firestoreProducts.find((product) => product.id === payload.id)
+      : undefined;
     const cleanColors = normalizeProductColors(payload.colors);
+    let contactKey = existingProduct?.contactKey || null;
+
+    if (!contactKey && existingProduct?.ownerId) {
+      try {
+        const ownerProfile = await getDoc(
+          doc(db, 'users', existingProduct.ownerId),
+        );
+        const ownerEmail = String(ownerProfile.data()?.email || '')
+          .trim()
+          .toLowerCase();
+        contactKey = getProductContactKey(ownerEmail);
+      } catch {
+        // Fall back to the profile that is editing the legacy announcement.
+      }
+    }
+
+    if (!contactKey) {
+      contactKey = getProductContactKey(user.email);
+    }
+    if (!contactKey) {
+      throw new Error('Não foi possível identificar o contato deste anúncio.');
+    }
 
     try {
       if (payload.id && existsInFirestore) {
@@ -754,6 +843,7 @@ export default function App() {
           grams: payload.grams,
           manualPrice: Boolean(payload.manualPrice),
           colors: cleanColors,
+          contactKey,
           ownerId: user.uid,
           updatedAt: serverTimestamp(),
         });
@@ -775,6 +865,7 @@ export default function App() {
           searches: 0,
           manualPrice: Boolean(payload.manualPrice),
           colors: cleanColors,
+          contactKey,
           ownerId: user.uid,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
@@ -1238,6 +1329,18 @@ export default function App() {
                   ))}
                 </div>
               )}
+
+              <footer className="border-t border-zinc-200 dark:border-zinc-800 pt-5 flex justify-center">
+                <a
+                  href="https://www.instagram.com/johny.f.melo?utm_source=qr&gwpx=MWQzZWNyanZ6Ymhzbw=="
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-10 items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-zinc-900 dark:hover:text-zinc-50 transition-colors focus-visible:outline-2 focus-visible:outline-zinc-900 dark:focus-visible:outline-zinc-100"
+                >
+                  <Instagram className="w-4 h-4" />
+                  <span>Acompanhe no Instagram</span>
+                </a>
+              </footer>
             </div>
           )}
         </div>
