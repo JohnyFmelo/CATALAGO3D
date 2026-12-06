@@ -22,6 +22,7 @@
         "manualPrice": { "type": "boolean" },
         "colors": { "type": "array" },
         "ownerId": { "type": "string", "maxLength": 128 },
+        "contactKey": { "type": "string", "enum": ["johny", "karol"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

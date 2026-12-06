@@ -10,7 +10,7 @@ import {
 import { formatBRL } from '../utils/pricing';
 import { ProductVisual } from './ProductVisual';
 
-const WHATSAPP_NUMBER = '556598817661';
+const WHATSAPP_NUMBER = '5565981147661';
 
 interface MyOrdersViewProps {
   isOwner: boolean;

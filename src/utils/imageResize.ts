@@ -55,7 +55,12 @@ export async function resizeDataUrl(sourceUrl: string): Promise<ResizedPhoto> {
     const smallCtx = smallCanvas.getContext('2d');
     if (smallCtx) {
       smallCtx.drawImage(canvas, 0, 0, smallCanvas.width, smallCanvas.height);
-      dataUrl = smallCanvas.toDataURL('image/jpeg', 0.55);
+      for (const quality of [0.55, 0.42, 0.3]) {
+        dataUrl = smallCanvas.toDataURL('image/jpeg', quality);
+        if (dataUrl.length <= 135000) {
+          break;
+        }
+      }
     }
   }
 

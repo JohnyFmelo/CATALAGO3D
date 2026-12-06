@@ -411,18 +411,18 @@ export function AdminProductFormView({
     try {
       await onSave({
         id: editingProduct?.id,
-        name: trimmedName,
+        name: trimmedName.slice(0, 120),
         section,
         material,
         price: Math.round(price * 100) / 100,
         oldPrice: oldPrice > 0 ? Math.round(oldPrice * 100) / 100 : 0,
-        emoji: emoji.trim() || '📦',
-        description: description.trim(),
+        emoji: (emoji.trim() || '📦').slice(0, 16),
+        description: description.trim().slice(0, 1200),
         photo: orderedPhotos[0] || '',
         photos: orderedPhotos.slice(0, 4),
-        makerWorldUrl: makerWorldUrl.trim(),
-        hours,
-        grams,
+        makerWorldUrl: makerWorldUrl.trim().slice(0, 500),
+        hours: Math.min(1000, hours),
+        grams: Math.min(50000, grams),
         manualPrice,
         colors: normalizeProductColors(selectedColors),
       });
@@ -487,6 +487,7 @@ export function AdminProductFormView({
           <input
             id="field-makerworld"
             type="url"
+            maxLength={500}
             value={makerWorldUrl}
             onChange={(e) => setMakerWorldUrl(e.target.value)}
             placeholder="https://makerworld.com/..."

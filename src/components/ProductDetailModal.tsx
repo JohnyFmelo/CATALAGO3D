@@ -15,7 +15,7 @@ import {
 import { ProductVisual } from './ProductVisual';
 
 const WHATSAPP_NUMBERS_BY_CONTACT: Record<'johny' | 'karol', string> = {
-  johny: '556598817661',
+  johny: '5565981147661',
   karol: '556599031043',
 };
 const DEFAULT_WHATSAPP_NUMBER = WHATSAPP_NUMBERS_BY_CONTACT.johny;
