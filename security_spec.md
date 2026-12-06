@@ -3,7 +3,7 @@
 ## 1. Data Invariants
 1. Public visitors can read `/products/{productId}`, `/categories/{categoryId}`, and `/settings/store`, but NEVER write to any collection or read `/settings/pricing` (internal margins/costs) or `/admins/{uid}` (PII/RBAC).
 2. Only a verified admin/owner (`request.auth.token.email_verified == true` and bootstrapped owner email or `/admins/{uid}` document) may create, update, or delete products, categories, and store/pricing settings.
-3. Every product document must have strict allowed keys, validated types (including optional `manualPrice` boolean, optional bounded `colors` array `<= 20`, and optional `contactKey` limited to `johny` or `karol`), bounded string lengths (`photo <= 180000`, `name <= 120`, `description <= 1200`), valid section category ID (`^[a-zA-Z0-9_-]+$`), valid numeric bounds, immutable `createdAt`, and server-enforced `request.time` timestamps.
+3. Every product document must have strict allowed keys, validated types (including optional `manualPrice` boolean, optional bounded `colors` array `<= 20`, and `contactKey` limited to `johny` or `karol` on new products), bounded string lengths (`photo <= 180000`, `name <= 120`, `description <= 1200`), valid section category ID (`^[a-zA-Z0-9_-]+$`), valid numeric bounds, immutable `createdAt`, and server-enforced `request.time` timestamps.
 4. Every category document must have strict allowed keys (`label`, `order`, optional `icon`, `createdAt`, `updatedAt`), bounded `label` (`1..60`), optional bounded `icon` (`0..40`), valid numeric `order` (`0..10000`), and server-enforced `request.time` timestamps.
 5. All document IDs (`productId`, `categoryId`, `orderId`, `uid`) must match `^[a-zA-Z0-9_-]+$` and be `<= 128` characters.
 
