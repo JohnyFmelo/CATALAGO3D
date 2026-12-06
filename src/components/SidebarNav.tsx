@@ -253,6 +253,36 @@ export function SidebarNav({
             {authError}
           </p>
         )}
+
+        <button
+          type="button"
+          role="switch"
+          aria-checked={theme === 'dark'}
+          aria-label="Alternar modo escuro"
+          onClick={onToggleTheme}
+          className="w-full min-h-[40px] px-3 py-2 rounded-xl text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center justify-between gap-3 transition-colors"
+        >
+          <span className="flex items-center gap-2">
+            {theme === 'dark' ? (
+              <Sun className="w-3.5 h-3.5" />
+            ) : (
+              <Moon className="w-3.5 h-3.5" />
+            )}
+            <span>{theme === 'dark' ? 'Modo claro' : 'Modo escuro'}</span>
+          </span>
+          <span
+            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+              theme === 'dark' ? 'bg-zinc-900 dark:bg-zinc-100' : 'bg-zinc-300 dark:bg-zinc-700'
+            }`}
+          >
+            <span
+              className={`inline-block h-4 w-4 rounded-full bg-white dark:bg-zinc-900 shadow-xs transition-transform ${
+                theme === 'dark' ? 'translate-x-[18px]' : 'translate-x-0.5'
+              }`}
+            />
+          </span>
+        </button>
+
         {userEmail ? (
           <div className="space-y-2.5">
             <div className="flex items-start gap-2.5">
@@ -297,24 +327,6 @@ export function SidebarNav({
             <span>Entrar</span>
           </button>
         )}
-
-        <button
-          type="button"
-          onClick={onToggleTheme}
-          className="w-full min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-medium text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center justify-center gap-2 transition-colors"
-        >
-          {theme === 'dark' ? (
-            <>
-              <Sun className="w-3.5 h-3.5" />
-              <span>Modo claro</span>
-            </>
-          ) : (
-            <>
-              <Moon className="w-3.5 h-3.5" />
-              <span>Modo escuro</span>
-            </>
-          )}
-        </button>
       </div>
     </div>
   );

@@ -1,4 +1,11 @@
-import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import {
+  getRedirectResult,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  User,
+} from 'firebase/auth';
 import {
   collection,
   deleteDoc,
@@ -233,6 +240,13 @@ export default function App() {
       setAuthReady(true);
     });
     return unsub;
+  }, []);
+
+  // Surfaces errors from the redirect fallback flow (popup blocked in embeds)
+  useEffect(() => {
+    void getRedirectResult(auth).catch(() => {
+      setAuthError('Não foi possível concluir o login Google. Tente novamente.');
+    });
   }, []);
 
   // Public real-time categories listener
@@ -572,10 +586,24 @@ export default function App() {
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      if (!msg.includes('popup-closed-by-user')) {
-        setAuthError('Não foi possível entrar com a conta Google.');
+      const code = (err as { code?: string }).code ?? '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        return;
       }
+      // Popups são bloqueados em preview/iframe: recorre ao redirecionamento
+      const needsRedirect =
+        code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment' ||
+        code === 'auth/web-storage-unsupported';
+      if (needsRedirect) {
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        } catch {
+          // segue para exibir a mensagem de erro abaixo
+        }
+      }
+      setAuthError('Não foi possível entrar com a conta Google.');
     }
   };
 
