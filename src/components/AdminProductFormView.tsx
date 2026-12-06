@@ -781,7 +781,7 @@ export function AdminProductFormView({
             <input
               id="field-price"
               type="number"
-              step="0.01"
+              step="0.10"
               min="0.01"
               required
               value={priceStr}
@@ -823,7 +823,7 @@ export function AdminProductFormView({
             <input
               id="field-old-price"
               type="number"
-              step="0.01"
+              step="0.10"
               min="0"
               value={oldPriceStr}
               onChange={(e) => setOldPriceStr(e.target.value)}
