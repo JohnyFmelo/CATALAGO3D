@@ -1,5 +1,6 @@
-import { MessageCircle, Package, Save, UserCheck } from 'lucide-react';
-import React, { useEffect, useState } from 'react';
+import { Package, Save, UserCheck } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import whatsappIcon from '../../whatsapp-svgrepo-com.svg';
 import {
   CustomerOrder,
   ORDER_STATUS_OPTIONS,
@@ -293,7 +294,12 @@ export function MyOrdersView({
                     rel="noopener noreferrer"
                     className="min-h-[40px] px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap"
                   >
-                    <MessageCircle className="w-3.5 h-3.5" />
+                    <img
+                      src={whatsappIcon}
+                      alt=""
+                      aria-hidden="true"
+                      className="w-3.5 h-3.5 shrink-0 brightness-0 invert"
+                    />
                     <span>WhatsApp</span>
                   </a>
                 </div>

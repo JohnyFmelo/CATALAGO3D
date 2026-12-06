@@ -1,5 +1,6 @@
-import { Check, MessageCircle, X } from 'lucide-react';
+import { Check, X } from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import whatsappIcon from '../../whatsapp-svgrepo-com.svg';
 import {
   CategoryItem,
   Product,
@@ -387,8 +388,13 @@ export function ProductDetailModal({
             onClick={handleOrderClick}
             className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
           >
-            <MessageCircle className="w-4 h-4 shrink-0" />
-            <span>Pedir no WhatsApp</span>
+            <img
+              src={whatsappIcon}
+              alt=""
+              aria-hidden="true"
+              className="w-4 h-4 shrink-0 brightness-0 invert"
+            />
+            <span>Solicitar pelo WhatsApp</span>
           </a>
           {shareNotice && (
             <p
