@@ -2,8 +2,6 @@ import {
   Camera,
   Check,
   ClipboardPaste,
-  Download,
-  Loader2,
   Lock,
   Palette,
   RefreshCw,
@@ -78,8 +76,6 @@ export function AdminProductFormView({
   const defaultSectionId = categories[0]?.id || 'Natal';
 
   const [makerWorldUrl, setMakerWorldUrl] = useState('');
-  const [fetchStatus, setFetchStatus] = useState('');
-  const [isFetchingUrl, setIsFetchingUrl] = useState(false);
 
   const [name, setName] = useState('');
   const [section, setSection] = useState<ProductSection>(defaultSectionId);
@@ -101,8 +97,6 @@ export function AdminProductFormView({
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
-    setFetchStatus('');
-    setIsFetchingUrl(false);
     setSaveStatus('');
     setConfirmDelete(false);
 
@@ -273,71 +267,6 @@ export function AdminProductFormView({
     );
   }, [hoursStr, gramsStr, material, priceStr, pricingSettings, parseNum]);
 
-  const handleFetchMakerWorld = async () => {
-    const trimmed = makerWorldUrl.trim();
-    if (!trimmed) {
-      setFetchStatus('Cole um link do MakerWorld antes de buscar.');
-      return;
-    }
-
-    setIsFetchingUrl(true);
-    setFetchStatus('Buscando informações do MakerWorld...');
-    try {
-      const res = await fetch('/api/makerworld/extract', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: trimmed }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setFetchStatus(data.error || 'Não foi possível buscar deste link.');
-        return;
-      }
-
-      if (data.name) setName(String(data.name));
-      if (data.description) setDescription(String(data.description));
-      if (data.hours && Number(data.hours) > 0) {
-        setHoursStr(formatHoursToHHMM(Number(data.hours)));
-      }
-      if (data.grams && Number(data.grams) > 0) setGramsStr(String(data.grams));
-      if (data.material === 'PETG' || data.material === 'PLA') {
-        setMaterial(data.material);
-      }
-
-      if (Array.isArray(data.images) && data.images.length > 0) {
-        const compressed: string[] = [];
-        for (const rawImg of data.images.slice(0, 4)) {
-          try {
-            const resized = await resizeDataUrl(String(rawImg));
-            compressed.push(resized.dataUrl);
-          } catch {
-            // Skip invalid image
-          }
-        }
-        if (compressed.length > 0) {
-          setPhotos((prev) => {
-            const combined = [...prev];
-            for (const c of compressed) {
-              if (!combined.includes(c) && combined.length < 4) {
-                combined.push(c);
-              }
-            }
-            setPhotoStatus(
-              `${combined.length}/4 ${combined.length === 1 ? 'foto pronta' : 'fotos prontas'}`,
-            );
-            return combined;
-          });
-        }
-      }
-
-      setFetchStatus(data.notice || 'Informações preenchidas.');
-    } catch {
-      setFetchStatus('Erro de conexão ao buscar informações do link.');
-    } finally {
-      setIsFetchingUrl(false);
-    }
-  };
-
   const handleDurationChange = (raw: string) => {
     const cleaned = raw.replace(/[^\d:]/g, '');
     const firstColon = cleaned.indexOf(':');
@@ -504,36 +433,19 @@ export function AdminProductFormView({
             htmlFor="field-makerworld"
             className="block text-xs font-medium text-zinc-600 dark:text-zinc-400"
           >
-            Link do MakerWorld
+            Link do produto (MakerWorld)
           </label>
-          <div className="flex flex-col sm:flex-row gap-2">
-            <input
-              id="field-makerworld"
-              type="url"
-              value={makerWorldUrl}
-              onChange={(e) => setMakerWorldUrl(e.target.value)}
-              placeholder="https://makerworld.com/..."
-              className={`${inputClass} bg-white dark:bg-zinc-900 flex-1`}
-            />
-            <button
-              type="button"
-              disabled={isFetchingUrl}
-              onClick={handleFetchMakerWorld}
-              className="min-h-[44px] px-4 py-2.5 rounded-xl bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-xs sm:text-sm font-medium flex items-center justify-center gap-2 hover:opacity-90 disabled:opacity-60 transition-opacity whitespace-nowrap shrink-0"
-            >
-              {isFetchingUrl ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <Download className="w-4 h-4" />
-              )}
-              <span>Buscar informações</span>
-            </button>
-          </div>
-          {fetchStatus && (
-            <p className="text-xs text-zinc-600 dark:text-zinc-400">
-              {fetchStatus}
-            </p>
-          )}
+          <input
+            id="field-makerworld"
+            type="url"
+            value={makerWorldUrl}
+            onChange={(e) => setMakerWorldUrl(e.target.value)}
+            placeholder="https://makerworld.com/..."
+            className={`${inputClass} bg-white dark:bg-zinc-900`}
+          />
+          <p className="text-xs text-zinc-500 dark:text-zinc-400">
+            O link fica salvo no anúncio e será incluído na mensagem do pedido.
+          </p>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

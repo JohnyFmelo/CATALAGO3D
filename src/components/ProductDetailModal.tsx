@@ -15,6 +15,28 @@ import { ProductVisual } from './ProductVisual';
 
 const WHATSAPP_NUMBER = '556598817661';
 
+function createPhotoFile(photoDataUrl: string, productName: string): File | null {
+  const match = photoDataUrl.match(/^data:(image\/[\w.+-]+);base64,(.+)$/);
+  if (!match) return null;
+
+  const mimeType = match[1];
+  const binary = atob(match[2]);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+
+  const extension = mimeType.split('/')[1]?.replace('jpeg', 'jpg') || 'jpg';
+  const safeName =
+    productName
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-zA-Z0-9_-]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'produto';
+
+  return new File([bytes], `${safeName}.${extension}`, { type: mimeType });
+}
+
 interface ProductDetailModalProps {
   product: Product | null;
   categories: CategoryItem[];
@@ -43,6 +65,7 @@ export function ProductDetailModal({
   const [activePhotoIndex, setActivePhotoIndex] = useState(0);
   const [selectedColor, setSelectedColor] = useState('');
   const [colorError, setColorError] = useState(false);
+  const [shareNotice, setShareNotice] = useState('');
   const colorSectionRef = useRef<HTMLDivElement | null>(null);
 
   const availableColors = useMemo(
@@ -53,6 +76,7 @@ export function ProductDetailModal({
   useEffect(() => {
     setActivePhotoIndex(0);
     setColorError(false);
+    setShareNotice('');
     setSelectedColor(availableColors.length === 1 ? availableColors[0] : '');
   }, [product, availableColors]);
 
@@ -93,10 +117,25 @@ export function ProductDetailModal({
         ? selectedColor
         : '';
 
-  const buildWhatsappUrl = () => {
+  const buildWhatsappMessage = () => {
     const colorSuffix = effectiveColor ? ` - Cor: ${effectiveColor}` : '';
-    const message = `Olá! Tenho interesse em: ${product.name} (${unitPriceFormatted})${colorSuffix}`;
-    return `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(message)}`;
+    const lines = [
+      `Olá! Tenho interesse em: ${product.name} (${unitPriceFormatted})${colorSuffix}`,
+    ];
+    if (product.makerWorldUrl) {
+      lines.push(`Link do produto: ${product.makerWorldUrl}`);
+    }
+    return lines.join('\n');
+  };
+
+  const buildWhatsappUrl = () =>
+    `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(buildWhatsappMessage())}`;
+
+  const downloadMainPhoto = () => {
+    const downloadLink = document.createElement('a');
+    downloadLink.href = product.photo;
+    downloadLink.download = `${product.name || 'produto'}-foto-principal.jpg`;
+    downloadLink.click();
   };
 
   const handleOrderClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
@@ -108,6 +147,37 @@ export function ProductDetailModal({
         block: 'nearest',
       });
       return;
+    }
+
+    if (product.photo) {
+      const photoFile = createPhotoFile(product.photo, product.name);
+      if (
+        photoFile &&
+        navigator.share &&
+        navigator.canShare?.({ files: [photoFile] })
+      ) {
+        e.preventDefault();
+        setShareNotice('');
+        void navigator
+          .share({
+            files: [photoFile],
+            title: `Pedido: ${product.name}`,
+            text: buildWhatsappMessage(),
+          })
+          .catch((error: unknown) => {
+            if (error instanceof DOMException && error.name === 'AbortError') {
+              return;
+            }
+            setShareNotice(
+              'Não foi possível abrir o compartilhamento. Tente novamente ou use outro navegador.',
+            );
+          });
+      } else {
+        setShareNotice(
+          'A conversa foi aberta e a foto principal foi baixada. Anexe a foto manualmente no WhatsApp.',
+        );
+        downloadMainPhoto();
+      }
     }
 
     if (isSignedIn) {
@@ -320,6 +390,14 @@ export function ProductDetailModal({
             <MessageCircle className="w-4 h-4 shrink-0" />
             <span>Pedir no WhatsApp</span>
           </a>
+          {shareNotice && (
+            <p
+              role="status"
+              className="mt-2 text-center text-xs text-zinc-500 dark:text-zinc-400"
+            >
+              {shareNotice}
+            </p>
+          )}
         </div>
       </div>
     </div>
