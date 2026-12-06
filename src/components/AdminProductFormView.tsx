@@ -267,6 +267,55 @@ export function AdminProductFormView({
     );
   }, [hoursStr, gramsStr, material, priceStr, pricingSettings, parseNum]);
 
+  const adjustPrice = (
+    currentValue: string,
+    setValue: (value: string) => void,
+    direction: 1 | -1,
+    minimum: number,
+  ) => {
+    const current = parseNum(currentValue);
+    const next = Math.max(
+      minimum,
+      Math.round((current + direction * 0.1) * 100) / 100,
+    );
+    setValue(next.toFixed(2));
+  };
+
+  const handlePriceArrowKey = (
+    event: React.KeyboardEvent<HTMLInputElement>,
+    currentValue: string,
+    setValue: (value: string) => void,
+    minimum: number,
+  ) => {
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+    event.preventDefault();
+    adjustPrice(
+      currentValue,
+      setValue,
+      event.key === 'ArrowUp' ? 1 : -1,
+      minimum,
+    );
+  };
+
+  const handlePriceSpinnerPointer = (
+    event: React.PointerEvent<HTMLInputElement>,
+    currentValue: string,
+    setValue: (value: string) => void,
+    minimum: number,
+  ) => {
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const isSpinnerArea = event.clientX >= bounds.right - 20;
+    if (!isSpinnerArea) return;
+
+    event.preventDefault();
+    adjustPrice(
+      currentValue,
+      setValue,
+      event.clientY < bounds.top + bounds.height / 2 ? 1 : -1,
+      minimum,
+    );
+  };
+
   const handleDurationChange = (raw: string) => {
     const cleaned = raw.replace(/[^\d:]/g, '');
     const firstColon = cleaned.indexOf(':');
@@ -693,10 +742,26 @@ export function AdminProductFormView({
             <input
               id="field-price"
               type="number"
-              step="0.10"
+              step="any"
               min="0.01"
               required
               value={priceStr}
+              onKeyDown={(e) => {
+                handlePriceArrowKey(e, priceStr, setPriceStr, 0.01);
+                if (
+                  (e.key === 'ArrowUp' || e.key === 'ArrowDown') &&
+                  isEditing
+                ) {
+                  setManualPrice(true);
+                }
+              }}
+              onPointerDown={(e) => {
+                const spinnerArea = e.clientX >= e.currentTarget.getBoundingClientRect().right - 20;
+                handlePriceSpinnerPointer(e, priceStr, setPriceStr, 0.01);
+                if (spinnerArea && isEditing) {
+                  setManualPrice(true);
+                }
+              }}
               onChange={(e) => {
                 setPriceStr(e.target.value);
                 if (isEditing) {
@@ -735,9 +800,15 @@ export function AdminProductFormView({
             <input
               id="field-old-price"
               type="number"
-              step="0.10"
+              step="any"
               min="0"
               value={oldPriceStr}
+              onKeyDown={(e) =>
+                handlePriceArrowKey(e, oldPriceStr, setOldPriceStr, 0)
+              }
+              onPointerDown={(e) =>
+                handlePriceSpinnerPointer(e, oldPriceStr, setOldPriceStr, 0)
+              }
               onChange={(e) => setOldPriceStr(e.target.value)}
               placeholder="Opcional"
               className={`${inputClass} font-mono-num`}
