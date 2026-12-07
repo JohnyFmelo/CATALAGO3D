@@ -8,19 +8,13 @@ import {
 } from 'firebase/auth';
 import {
   collection,
-  deleteDoc,
   doc,
   getDoc,
+  getDocs,
   limit,
-  onSnapshot,
   query,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-  where,
-  writeBatch,
 } from 'firebase/firestore';
-import { Search, X } from 'lucide-react';
+import { RefreshCw, Search, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import firebaseConfig from '../firebase-applet-config.json';
 import { AdminCategoriesView } from './components/AdminCategoriesView';
@@ -34,12 +28,11 @@ import { ProductCard } from './components/ProductCard';
 import { ProductDetailModal } from './components/ProductDetailModal';
 import { SidebarNav } from './components/SidebarNav';
 import {
-  OperationType,
   auth,
   db,
   googleProvider,
-  handleFirestoreError,
   isAuthorizedOwnerEmail,
+  isFirestoreQuotaError,
 } from './lib/firebase';
 import {
   AdminTab,
@@ -66,6 +59,11 @@ import {
   getDiscountPercent,
 } from './utils/pricing';
 import { normalizeProductColors } from './utils/productColors';
+import {
+  fetchCloudflareSnapshot,
+  postCloudflareDb,
+} from './utils/cloudflareClient';
+import { uploadPhotoToR2IfConfigured } from './utils/r2Upload';
 
 const LEGACY_SAMPLE_IDS = new Set([
   'natal-arvore-low-poly',
@@ -122,7 +120,118 @@ function getProductContactKey(email?: string | null): ProductContactKey | null {
   return null;
 }
 
+const CATALOG_LOAD_ERROR_FALLBACK = 'Não foi possível carregar o catálogo agora.';
+
+function mapCategoryDocs(
+  docs: Array<{ id: string; data: () => Record<string, unknown> }>,
+): CategoryItem[] {
+  const items: CategoryItem[] = docs
+    .map((d) => {
+      const data = d.data();
+      const fallbackIcon =
+        DEFAULT_CATEGORIES.find((def) => def.id === d.id)?.icon || '';
+      return {
+        id: d.id,
+        label: String(data.label || d.id),
+        order: typeof data.order === 'number' ? data.order : 0,
+        icon: typeof data.icon === 'string' ? data.icon : fallbackIcon,
+      };
+    })
+    .filter((cat) => !RESERVED_SECTION_NAMES.has(normalizeSectionName(cat.label)));
+  items.sort((a, b) => a.order - b.order || a.label.localeCompare(b.label, 'pt-BR'));
+  return items;
+}
+
+function mapProductDocs(
+  docs: Array<{ id: string; data: () => Record<string, unknown> }>,
+): Product[] {
+  const items: Product[] = docs.map((d) => {
+    const data = d.data();
+    const cover = String(data.photo || '');
+    const photos = Array.isArray(data.photos)
+      ? data.photos.map((p: unknown) => String(p || '')).filter(Boolean)
+      : cover
+        ? [cover]
+        : [];
+    return {
+      id: d.id,
+      name: String(data.name || ''),
+      section: String(data.section || 'Natal') as ProductSection,
+      material: (data.material === 'PETG' ? 'PETG' : 'PLA') as FilamentMaterial,
+      price: Number(data.price) || 0,
+      oldPrice: Number(data.oldPrice) || 0,
+      emoji: String(data.emoji || '📦'),
+      description: String(data.description || ''),
+      photo: cover || photos[0] || '',
+      photos,
+      makerWorldUrl: String(data.makerWorldUrl || ''),
+      hours: Number(data.hours) || 0,
+      grams: Number(data.grams) || 0,
+      clicks: Number(data.clicks) || 0,
+      searches: Number(data.searches) || 0,
+      manualPrice: Boolean(data.manualPrice),
+      colors: normalizeProductColors(data.colors),
+      ownerId: data.ownerId ? String(data.ownerId) : undefined,
+      contactKey:
+        data.contactKey === 'johny' || data.contactKey === 'karol'
+          ? data.contactKey
+          : undefined,
+      createdAt: data.createdAt,
+      updatedAt: data.updatedAt,
+    };
+  });
+  items.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+  return items;
+}
+
+function mapOrderDocs(
+  docs: Array<{ id: string; data: () => Record<string, unknown> }>,
+): CustomerOrder[] {
+  const items: CustomerOrder[] = docs.map((d) => {
+    const data = d.data();
+    const ts = data.createdAt as { toMillis?: () => number } | undefined;
+    return {
+      id: d.id,
+      customerId: String(data.customerId || ''),
+      customerEmail: String(data.customerEmail || ''),
+      customerName: String(data.customerName || ''),
+      customerPhone: String(data.customerPhone || ''),
+      customerAddress: String(data.customerAddress || ''),
+      productId: String(data.productId || ''),
+      productName: String(data.productName || ''),
+      productPhoto: String(data.productPhoto || ''),
+      productEmoji: String(data.productEmoji || '📦'),
+      material: (data.material === 'PETG' ? 'PETG' : 'PLA') as FilamentMaterial,
+      quantity: Number(data.quantity) || 1,
+      unitPrice: Number(data.unitPrice) || 0,
+      totalPrice: Number(data.totalPrice) || 0,
+      colorPreference: String(data.colorPreference || ''),
+      notes: String(data.notes || ''),
+      status: (data.status || 'Enviado no WhatsApp') as OrderStatus,
+      createdAtMs: ts && typeof ts.toMillis === 'function' ? ts.toMillis() : Date.now(),
+    };
+  });
+  items.sort((a, b) => b.createdAtMs - a.createdAtMs);
+  return items;
+}
+
+function parsePricingDoc(d: Record<string, unknown>): PricingSettings {
+  return {
+    plaPerKg: Number(d.plaPerKg ?? d.filamentPerKg ?? DEFAULT_PRICING_SETTINGS.plaPerKg),
+    petgPerKg: Number(d.petgPerKg ?? DEFAULT_PRICING_SETTINGS.petgPerKg),
+    cuiabaKwhRate: Number(d.cuiabaKwhRate ?? DEFAULT_PRICING_SETTINGS.cuiabaKwhRate),
+    printerWatts: Number(d.printerWatts ?? DEFAULT_PRICING_SETTINGS.printerWatts),
+    machinePerHour: Number(d.machinePerHour ?? DEFAULT_PRICING_SETTINGS.machinePerHour),
+    errorRatePercent: Number(d.errorRatePercent ?? DEFAULT_PRICING_SETTINGS.errorRatePercent),
+    marginPercent: Number(d.marginPercent ?? DEFAULT_PRICING_SETTINGS.marginPercent),
+    packaging: Number(d.packaging ?? DEFAULT_PRICING_SETTINGS.packaging),
+  };
+}
+
 export default function App() {
+  const isExtAuthMode =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('ext-auth') === '1';
   // Auth state
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -130,16 +239,21 @@ export default function App() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
 
-  // Catalog, categories, orders & Firestore state
+  // Catalog, categories, orders & Cloudflare DB state
   const [firestoreCategories, setFirestoreCategories] = useState<CategoryItem[]>([]);
   const [firestoreProducts, setFirestoreProducts] = useState<Product[]>([]);
   const [productsLoaded, setProductsLoaded] = useState(false);
+  const [catalogLoadError, setCatalogLoadError] = useState<string | null>(null);
+  const [catalogSyncing, setCatalogSyncing] = useState(false);
+  const [firestoreLegacyMerged, setFirestoreLegacyMerged] = useState(true);
+  const [legacySyncMessage, setLegacySyncMessage] = useState<string | null>(null);
+  const [legacySyncBusy, setLegacySyncBusy] = useState(false);
   const [orders, setOrders] = useState<CustomerOrder[]>([]);
   const [pricingSettings, setPricingSettings] = useState<PricingSettings>(
     DEFAULT_PRICING_SETTINGS,
   );
-  const cleanedSamplesRef = useRef(false);
-  const migratedProductContactsRef = useRef(new Set<string>());
+  const catalogFetchInFlightRef = useRef(false);
+  const legacyMergeAttemptedRef = useRef(false);
 
   // Storefront navigation & search
   const [activeSection, setActiveSection] = useState<NavSection>('Destaques');
@@ -181,65 +295,22 @@ export default function App() {
       (isAuthorizedOwnerEmail(user.email) || isAdminDoc),
   );
 
-  // Auth listener (non-admins sign in cleanly as 'cliente')
+  // Auth listener (uses Firebase Auth only — zero Firestore reads on sign-in)
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (nextUser) => {
+    const unsub = onAuthStateChanged(auth, (nextUser) => {
       setUser(nextUser);
       setAuthError(null);
       if (nextUser && nextUser.emailVerified) {
-        let adminRole = false;
-        if (isAuthorizedOwnerEmail(nextUser.email)) {
-          adminRole = true;
-        } else {
-          try {
-            const adminSnap = await getDoc(doc(db, 'admins', nextUser.uid));
-            adminRole = adminSnap.exists();
-          } catch {
-            adminRole = false;
-          }
-        }
+        const adminRole = isAuthorizedOwnerEmail(nextUser.email);
         setIsAdminDoc(adminRole);
-
-        // Load or create user profile in /users/{uid}
-        try {
-          const userRef = doc(db, 'users', nextUser.uid);
-          const userSnap = await getDoc(userRef);
-          if (userSnap.exists()) {
-            const d = userSnap.data();
-            setUserProfile({
-              uid: nextUser.uid,
-              email: String(d.email || nextUser.email || ''),
-              displayName: String(d.displayName || nextUser.displayName || ''),
-              phone: String(d.phone || ''),
-              address: String(d.address || ''),
-              role: adminRole ? 'admin' : 'cliente',
-            });
-          } else {
-            const initialProfile: UserProfile = {
-              uid: nextUser.uid,
-              email: nextUser.email || '',
-              displayName: nextUser.displayName || '',
-              phone: '',
-              address: '',
-              role: adminRole ? 'admin' : 'cliente',
-            };
-            await setDoc(userRef, {
-              ...initialProfile,
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            });
-            setUserProfile(initialProfile);
-          }
-        } catch {
-          setUserProfile({
-            uid: nextUser.uid,
-            email: nextUser.email || '',
-            displayName: nextUser.displayName || '',
-            phone: '',
-            address: '',
-            role: adminRole ? 'admin' : 'cliente',
-          });
-        }
+        setUserProfile({
+          uid: nextUser.uid,
+          email: nextUser.email || '',
+          displayName: nextUser.displayName || '',
+          phone: '',
+          address: '',
+          role: adminRole ? 'admin' : 'cliente',
+        });
       } else {
         setIsAdminDoc(false);
         setUserProfile(null);
@@ -308,245 +379,182 @@ export default function App() {
     return () => window.removeEventListener('message', handleSyncRequest);
   }, [authReady, user, isOwner]);
 
-  // Public real-time categories listener
-  useEffect(() => {
-    const q = query(collection(db, 'categories'), limit(100));
-    const unsub = onSnapshot(
-      q,
-      (snapshot) => {
-        const items: CategoryItem[] = snapshot.docs
-          .map((d) => {
-            const data = d.data();
-            const fallbackIcon =
-              DEFAULT_CATEGORIES.find((def) => def.id === d.id)?.icon || '';
-            return {
-              id: d.id,
-              label: String(data.label || d.id),
-              order: typeof data.order === 'number' ? data.order : 0,
-              icon: typeof data.icon === 'string' ? data.icon : fallbackIcon,
-            };
-          })
-          .filter((cat) => !RESERVED_SECTION_NAMES.has(normalizeSectionName(cat.label)));
-        items.sort((a, b) => a.order - b.order || a.label.localeCompare(b.label, 'pt-BR'));
-        setFirestoreCategories(items);
-      },
-      (error) => {
-        handleFirestoreError(error, OperationType.LIST, 'categories');
-      },
-    );
-    return unsub;
-  }, []);
-
-  // Public real-time products listener
-  useEffect(() => {
-    const q = query(collection(db, 'products'), limit(150));
-    const unsub = onSnapshot(
-      q,
-      (snapshot) => {
-        const items: Product[] = snapshot.docs.map((d) => {
-          const data = d.data();
-          const cover = String(data.photo || '');
-          const photos = Array.isArray(data.photos)
-            ? data.photos.map((p: unknown) => String(p || '')).filter(Boolean)
-            : cover
-              ? [cover]
-              : [];
-          return {
-            id: d.id,
-            name: String(data.name || ''),
-            section: String(data.section || 'Natal') as ProductSection,
-            material: (data.material === 'PETG' ? 'PETG' : 'PLA') as FilamentMaterial,
-            price: Number(data.price) || 0,
-            oldPrice: Number(data.oldPrice) || 0,
-            emoji: String(data.emoji || '📦'),
-            description: String(data.description || ''),
-            photo: cover || photos[0] || '',
-            photos,
-            makerWorldUrl: String(data.makerWorldUrl || ''),
-            hours: Number(data.hours) || 0,
-            grams: Number(data.grams) || 0,
-            clicks: Number(data.clicks) || 0,
-            searches: Number(data.searches) || 0,
-            manualPrice: Boolean(data.manualPrice),
-            colors: normalizeProductColors(data.colors),
-            ownerId: data.ownerId ? String(data.ownerId) : undefined,
-            contactKey:
-              data.contactKey === 'johny' || data.contactKey === 'karol'
-                ? data.contactKey
-                : undefined,
-            createdAt: data.createdAt,
-            updatedAt: data.updatedAt,
-          };
-        });
-        items.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
-        setFirestoreProducts(items);
-        setProductsLoaded(true);
-      },
-      (error) => {
-        handleFirestoreError(error, OperationType.LIST, 'products');
-      },
-    );
-    return unsub;
-  }, []);
-
-  useEffect(() => {
-    if (!isOwner || !user || !productsLoaded) return;
-    const productsNeedingContact = firestoreProducts.filter(
-      (product) =>
-        !product.contactKey &&
-        product.ownerId === user.uid &&
-        !migratedProductContactsRef.current.has(product.id),
-    );
-    if (productsNeedingContact.length === 0) return;
-
-    productsNeedingContact.forEach((product) =>
-      migratedProductContactsRef.current.add(product.id),
-    );
-    const ownerIds = [
-      ...new Set(
-        productsNeedingContact
-          .map((product) => product.ownerId)
-          .filter((ownerId): ownerId is string => Boolean(ownerId)),
-      ),
-    ];
-
-    void Promise.all(
-      ownerIds.map(async (ownerId) => {
-        const profile = await getDoc(doc(db, 'users', ownerId));
-        return [
-          ownerId,
-          String(profile.data()?.email || '').trim().toLowerCase(),
-        ] as const;
-      }),
-    )
-      .then(async (profiles) => {
-        const emailByOwnerId = new Map(profiles);
-        await Promise.all(
-          productsNeedingContact.map(async (product) => {
-            const contactKey = product.ownerId
-              ? getProductContactKey(emailByOwnerId.get(product.ownerId))
-              : '';
-            if (!contactKey) return;
-            await updateDoc(doc(db, 'products', product.id), {
-              contactKey,
-              updatedAt: serverTimestamp(),
-            });
-          }),
-        );
-      })
-      .catch(() => {
-        // Legacy contact migration can be retried when an admin reloads.
-      });
-  }, [firestoreProducts, isOwner, productsLoaded, user]);
-
-  // Customer / Admin orders listener
-  useEffect(() => {
-    if (!authReady || !user) {
-      return;
+  // Primary Cloudflare D1/R2 data loader
+  const loadCloudflareCatalog = useCallback(async () => {
+    if (isExtAuthMode || catalogFetchInFlightRef.current) return;
+    catalogFetchInFlightRef.current = true;
+    setCatalogSyncing(true);
+    try {
+      const snap = await fetchCloudflareSnapshot();
+      setFirestoreCategories(snap.categories || []);
+      setFirestoreProducts(snap.products || []);
+      setFirestoreLegacyMerged(Boolean(snap.meta?.firestoreLegacyMerged));
+      if (Array.isArray(snap.orders)) {
+        setOrders(snap.orders);
+      }
+      if (snap.profile) {
+        setUserProfile(snap.profile);
+      }
+      if (snap.pricing) {
+        setPricingSettings(snap.pricing);
+      }
+      setCatalogLoadError(null);
+    } catch (err) {
+      setCatalogLoadError(
+        err instanceof Error ? err.message : CATALOG_LOAD_ERROR_FALLBACK,
+      );
+    } finally {
+      setProductsLoaded(true);
+      setCatalogSyncing(false);
+      catalogFetchInFlightRef.current = false;
     }
-    const ordersQuery = isOwner
-      ? query(collection(db, 'orders'), limit(100))
-      : query(
-          collection(db, 'orders'),
-          where('customerId', '==', user.uid),
-          limit(50),
-        );
+  }, [isExtAuthMode]);
 
-    const unsub = onSnapshot(
-      ordersQuery,
-      (snapshot) => {
-        const items: CustomerOrder[] = snapshot.docs.map((d) => {
-          const data = d.data();
-          const ts = data.createdAt as { toMillis?: () => number } | undefined;
-          return {
-            id: d.id,
-            customerId: String(data.customerId || ''),
-            customerEmail: String(data.customerEmail || ''),
-            customerName: String(data.customerName || ''),
-            customerPhone: String(data.customerPhone || ''),
-            customerAddress: String(data.customerAddress || ''),
-            productId: String(data.productId || ''),
-            productName: String(data.productName || ''),
-            productPhoto: String(data.productPhoto || ''),
-            productEmoji: String(data.productEmoji || '📦'),
-            material: (data.material === 'PETG' ? 'PETG' : 'PLA') as FilamentMaterial,
-            quantity: Number(data.quantity) || 1,
-            unitPrice: Number(data.unitPrice) || 0,
-            totalPrice: Number(data.totalPrice) || 0,
-            colorPreference: String(data.colorPreference || ''),
-            notes: String(data.notes || ''),
-            status: (data.status || 'Enviado no WhatsApp') as OrderStatus,
-            createdAtMs: ts && typeof ts.toMillis === 'function' ? ts.toMillis() : Date.now(),
-          };
-        });
-        items.sort((a, b) => b.createdAtMs - a.createdAtMs);
-        setOrders(items);
-      },
-      (error) => {
-        handleFirestoreError(error, OperationType.LIST, 'orders');
-      },
-    );
-    return unsub;
-  }, [authReady, user, isOwner]);
-
-  // Remove any previously seeded legacy sample products when an admin is signed in
   useEffect(() => {
-    if (!authReady || !isOwner || !user || !productsLoaded || cleanedSamplesRef.current) {
-      return;
-    }
-    const legacyDocs = firestoreProducts.filter((p) => LEGACY_SAMPLE_IDS.has(p.id));
-    if (legacyDocs.length === 0) {
-      cleanedSamplesRef.current = true;
-      return;
-    }
-    cleanedSamplesRef.current = true;
-    const removeLegacy = async () => {
-      try {
-        const batch = writeBatch(db);
-        for (const item of legacyDocs) {
-          batch.delete(doc(db, 'products', item.id));
-        }
-        batch.set(doc(db, 'settings', 'store'), {
-          clearedByOwner: true,
-          updatedBy: user.uid,
-          updatedAt: serverTimestamp(),
-        });
-        await batch.commit();
-      } catch (error) {
-        handleFirestoreError(error, OperationType.DELETE, 'products');
+    if (!authReady || isExtAuthMode) return;
+    void loadCloudflareCatalog();
+  }, [authReady, user?.uid, isExtAuthMode, loadCloudflareCatalog]);
+
+  useEffect(() => {
+    if (isExtAuthMode) return;
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void loadCloudflareCatalog();
       }
     };
-    void removeLegacy();
-  }, [authReady, isOwner, user, productsLoaded, firestoreProducts]);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => document.removeEventListener('visibilitychange', handleVisibility);
+  }, [isExtAuthMode, loadCloudflareCatalog]);
 
-  // Owner-only pricing settings listener
-  useEffect(() => {
-    if (!authReady || !isOwner) {
-      return;
-    }
-    const unsub = onSnapshot(
-      doc(db, 'settings', 'pricing'),
-      (snap) => {
-        if (snap.exists()) {
-          const d = snap.data();
-          setPricingSettings({
-            plaPerKg: Number(d.plaPerKg ?? d.filamentPerKg ?? DEFAULT_PRICING_SETTINGS.plaPerKg),
-            petgPerKg: Number(d.petgPerKg ?? DEFAULT_PRICING_SETTINGS.petgPerKg),
-            cuiabaKwhRate: Number(d.cuiabaKwhRate ?? DEFAULT_PRICING_SETTINGS.cuiabaKwhRate),
-            printerWatts: Number(d.printerWatts ?? DEFAULT_PRICING_SETTINGS.printerWatts),
-            machinePerHour: Number(d.machinePerHour ?? DEFAULT_PRICING_SETTINGS.machinePerHour),
-            errorRatePercent: Number(d.errorRatePercent ?? DEFAULT_PRICING_SETTINGS.errorRatePercent),
-            marginPercent: Number(d.marginPercent ?? DEFAULT_PRICING_SETTINGS.marginPercent),
-            packaging: Number(d.packaging ?? DEFAULT_PRICING_SETTINGS.packaging),
+  // One-time additive merge of legacy Firestore items into Cloudflare D1/R2 once quota allows
+  const attemptLegacyFirestoreMerge = useCallback(
+    async (manual = false) => {
+      if (!isOwner || !user || isExtAuthMode || legacySyncBusy) return;
+      if (!manual && (firestoreLegacyMerged || legacyMergeAttemptedRef.current)) {
+        return;
+      }
+      legacyMergeAttemptedRef.current = true;
+      setLegacySyncBusy(true);
+      if (manual) {
+        setLegacySyncMessage('Verificando produtos antigos no Firestore...');
+      }
+
+      try {
+        const [catSnap, prodSnap, orderSnap, pricingSnap] = await Promise.all([
+          getDocs(query(collection(db, 'categories'), limit(100))),
+          getDocs(query(collection(db, 'products'), limit(150))),
+          getDocs(query(collection(db, 'orders'), limit(100))),
+          getDoc(doc(db, 'settings', 'pricing')),
+        ]);
+
+        const legacyCategories = mapCategoryDocs(catSnap.docs);
+        const rawProducts = mapProductDocs(prodSnap.docs).filter(
+          (p) => !LEGACY_SAMPLE_IDS.has(p.id),
+        );
+        const legacyOrders = mapOrderDocs(orderSnap.docs);
+        const legacyPricing = pricingSnap.exists()
+          ? parsePricingDoc(pricingSnap.data())
+          : undefined;
+
+        // Upload any old Base64 photos to Cloudflare R2 before storing in D1/R2 DB
+        const uploadedUrlCache = new Map<string, string>();
+        const uploadDedup = async (src: string): Promise<string> => {
+          if (!src || !src.startsWith('data:image/')) return src;
+          const cached = uploadedUrlCache.get(src);
+          if (cached) return cached;
+          const uploaded = await uploadPhotoToR2IfConfigured(src);
+          uploadedUrlCache.set(src, uploaded);
+          return uploaded;
+        };
+
+        const existingIds = new Set(firestoreProducts.map((p) => p.id));
+        const migratedProducts: Product[] = [];
+        for (const prod of rawProducts) {
+          if (existingIds.has(prod.id)) {
+            migratedProducts.push(prod);
+            continue;
+          }
+          const nextPhotos: string[] = [];
+          for (const ph of prod.photos.slice(0, 10)) {
+            const url = await uploadDedup(ph);
+            if (url && !nextPhotos.includes(url)) nextPhotos.push(url);
+          }
+          const nextCover = prod.photo ? await uploadDedup(prod.photo) : nextPhotos[0] || '';
+          migratedProducts.push({
+            ...prod,
+            photo: nextCover || nextPhotos[0] || '',
+            photos: nextPhotos.length > 0 ? nextPhotos : nextCover ? [nextCover] : [],
           });
         }
-      },
-      (error) => {
-        handleFirestoreError(error, OperationType.GET, 'settings/pricing');
-      },
-    );
-    return unsub;
-  }, [authReady, isOwner]);
+
+        const res = await postCloudflareDb<{
+          mergedProducts: number;
+          mergedCategories: number;
+          mergedOrders: number;
+          categories: CategoryItem[];
+          products: Product[];
+          orders?: CustomerOrder[];
+          pricing?: PricingSettings;
+        }>('merge-legacy', {
+          categories: legacyCategories,
+          products: migratedProducts,
+          orders: legacyOrders,
+          pricing: legacyPricing,
+          pricingCustomized: pricingSnap.exists(),
+        });
+
+        setFirestoreCategories(res.categories || []);
+        setFirestoreProducts(res.products || []);
+        if (Array.isArray(res.orders)) setOrders(res.orders);
+        if (res.pricing) setPricingSettings(res.pricing);
+        setFirestoreLegacyMerged(true);
+        setLegacySyncMessage(
+          res.mergedProducts > 0 || res.mergedCategories > 0
+            ? `Migração concluída: ${res.mergedProducts} produto(s) e ${res.mergedCategories} seção(ões) do Firestore somados ao Cloudflare!`
+            : 'Catálogo já sincronizado com o Firestore.',
+        );
+      } catch (err) {
+        if (isFirestoreQuotaError(err)) {
+          if (manual) {
+            setLegacySyncMessage(
+              'A cota gratuita de leitura do Firestore ainda não reiniciou (reinicia às 05h00 de Brasília). Novos produtos já estão sendo salvos normalmente no Cloudflare.',
+            );
+          }
+        } else if (manual) {
+          setLegacySyncMessage(
+            err instanceof Error
+              ? err.message
+              : 'Não foi possível ler o Firestore agora.',
+          );
+        }
+      } finally {
+        setLegacySyncBusy(false);
+      }
+    },
+    [
+      isOwner,
+      user,
+      isExtAuthMode,
+      legacySyncBusy,
+      firestoreLegacyMerged,
+      firestoreProducts,
+    ],
+  );
+
+  useEffect(() => {
+    if (!authReady || !isOwner || !user || !productsLoaded || firestoreLegacyMerged || isExtAuthMode) {
+      return;
+    }
+    void attemptLegacyFirestoreMerge(false);
+  }, [
+    authReady,
+    isOwner,
+    user,
+    productsLoaded,
+    firestoreLegacyMerged,
+    isExtAuthMode,
+    attemptLegacyFirestoreMerge,
+  ]);
 
   // Visible products
   const products: Product[] = useMemo(() => {
@@ -728,41 +736,12 @@ export default function App() {
     address: string;
   }) => {
     if (!user) throw new Error('Faça login para salvar seus dados.');
-    try {
-      const userRef = doc(db, 'users', user.uid);
-      const existing = await getDoc(userRef);
-      if (existing.exists()) {
-        await updateDoc(userRef, {
-          displayName: data.displayName,
-          phone: data.phone,
-          address: data.address,
-          updatedAt: serverTimestamp(),
-        });
-      } else {
-        await setDoc(userRef, {
-          uid: user.uid,
-          email: user.email || '',
-          displayName: data.displayName,
-          phone: data.phone,
-          address: data.address,
-          role: isOwner ? 'admin' : 'cliente',
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-      setUserProfile((prev) =>
-        prev
-          ? { ...prev, ...data }
-          : {
-              uid: user.uid,
-              email: user.email || '',
-              role: isOwner ? 'admin' : 'cliente',
-              ...data,
-            },
-      );
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `users/${user.uid}`);
-    }
+    const res = await postCloudflareDb<{ profile: UserProfile }>('save-profile', {
+      displayName: data.displayName,
+      phone: data.phone,
+      address: data.address,
+    });
+    setUserProfile(res.profile);
   };
 
   const handleSaveOrder = async (orderData: {
@@ -775,45 +754,29 @@ export default function App() {
     notes: string;
   }) => {
     if (!user) return;
-    const orderId = sanitizeIdSlug(orderData.product.name);
-    const totalPrice =
-      Math.round(orderData.product.price * orderData.quantity * 100) / 100;
-    try {
-      await setDoc(doc(db, 'orders', orderId), {
-        customerId: user.uid,
-        customerEmail: user.email || '',
-        customerName: orderData.customerName || user.displayName || '',
-        customerPhone: orderData.customerPhone,
-        customerAddress: orderData.customerAddress,
-        productId: orderData.product.id,
-        productName: orderData.product.name,
-        productPhoto: orderData.product.photo || '',
-        productEmoji: orderData.product.emoji || '📦',
-        material: orderData.product.material || 'PLA',
-        quantity: orderData.quantity,
-        unitPrice: orderData.product.price,
-        totalPrice,
-        colorPreference: orderData.colorPreference,
-        notes: orderData.notes,
-        status: 'Enviado no WhatsApp',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, `orders/${orderId}`);
-    }
+    const res = await postCloudflareDb<{ order: CustomerOrder }>('create-order', {
+      customerName: orderData.customerName || user.displayName || '',
+      customerPhone: orderData.customerPhone,
+      customerAddress: orderData.customerAddress,
+      productId: orderData.product.id,
+      productName: orderData.product.name,
+      productPhoto: orderData.product.photo || '',
+      productEmoji: orderData.product.emoji || '📦',
+      material: orderData.product.material || 'PLA',
+      quantity: orderData.quantity,
+      unitPrice: orderData.product.price,
+      colorPreference: orderData.colorPreference,
+      notes: orderData.notes,
+    });
+    setOrders((prev) => [res.order, ...prev]);
   };
 
   const handleUpdateOrderStatus = async (orderId: string, status: OrderStatus) => {
     if (!user || !isOwner) return;
-    try {
-      await updateDoc(doc(db, 'orders', orderId), {
-        status,
-        updatedAt: serverTimestamp(),
-      });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `orders/${orderId}`);
-    }
+    await postCloudflareDb('update-order-status', { id: orderId, status });
+    setOrders((prev) =>
+      prev.map((order) => (order.id === orderId ? { ...order, status } : order)),
+    );
   };
 
   const handleSaveProduct = async (payload: {
@@ -837,116 +800,53 @@ export default function App() {
       throw new Error('Faça login como administrador para salvar.');
     }
 
-    const docId = payload.id || sanitizeIdSlug(payload.name);
-    const productRef = doc(db, 'products', docId);
-    const existsInFirestore = payload.id
-      ? firestoreProducts.some((p) => p.id === payload.id)
-      : false;
     const existingProduct = payload.id
       ? firestoreProducts.find((product) => product.id === payload.id)
       : undefined;
     const cleanColors = normalizeProductColors(payload.colors);
-    let contactKey = existingProduct?.contactKey || null;
+    const contactKey =
+      existingProduct?.contactKey || getProductContactKey(user.email) || 'johny';
 
-    if (!contactKey && existingProduct?.ownerId) {
-      try {
-        const ownerProfile = await getDoc(
-          doc(db, 'users', existingProduct.ownerId),
-        );
-        const ownerEmail = String(ownerProfile.data()?.email || '')
-          .trim()
-          .toLowerCase();
-        contactKey = getProductContactKey(ownerEmail);
-      } catch {
-        // Fall back to the profile that is editing the legacy announcement.
-      }
-    }
+    const res = await postCloudflareDb<{ product: Product }>('save-product', {
+      id: payload.id,
+      name: payload.name,
+      section: payload.section,
+      material: payload.material,
+      price: payload.price,
+      oldPrice: payload.oldPrice,
+      emoji: payload.emoji,
+      description: payload.description,
+      photo: payload.photo,
+      photos: payload.photos,
+      makerWorldUrl: payload.makerWorldUrl,
+      hours: payload.hours,
+      grams: payload.grams,
+      manualPrice: Boolean(payload.manualPrice),
+      colors: cleanColors,
+      contactKey,
+    });
 
-    if (!contactKey) {
-      contactKey = getProductContactKey(user.email);
-    }
-    if (!contactKey) {
-      throw new Error('Não foi possível identificar o contato deste anúncio.');
-    }
+    const saved = res.product;
+    setFirestoreProducts((prev) => {
+      const exists = prev.some((p) => p.id === saved.id);
+      const next = exists
+        ? prev.map((p) => (p.id === saved.id ? saved : p))
+        : [...prev, saved];
+      return [...next].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+    });
 
-    try {
-      if (payload.id && existsInFirestore) {
-        await updateDoc(productRef, {
-          name: payload.name,
-          section: payload.section,
-          material: payload.material,
-          price: payload.price,
-          oldPrice: payload.oldPrice,
-          emoji: payload.emoji,
-          description: payload.description,
-          photo: payload.photo,
-          photos: payload.photos,
-          makerWorldUrl: payload.makerWorldUrl,
-          hours: payload.hours,
-          grams: payload.grams,
-          manualPrice: Boolean(payload.manualPrice),
-          colors: cleanColors,
-          contactKey,
-          ownerId: user.uid,
-          updatedAt: serverTimestamp(),
-        });
-      } else {
-        await setDoc(productRef, {
-          name: payload.name,
-          section: payload.section,
-          material: payload.material,
-          price: payload.price,
-          oldPrice: payload.oldPrice,
-          emoji: payload.emoji,
-          description: payload.description,
-          photo: payload.photo,
-          photos: payload.photos,
-          makerWorldUrl: payload.makerWorldUrl,
-          hours: payload.hours,
-          grams: payload.grams,
-          clicks: 0,
-          searches: 0,
-          manualPrice: Boolean(payload.manualPrice),
-          colors: cleanColors,
-          contactKey,
-          ownerId: user.uid,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-
-      await setDoc(doc(db, 'settings', 'store'), {
-        clearedByOwner: false,
-        updatedBy: user.uid,
-        updatedAt: serverTimestamp(),
-      });
-
-      setTimeout(() => {
-        setEditingProduct(null);
-        setAdminTab('anuncios');
-      }, 450);
-    } catch (error) {
-      handleFirestoreError(
-        error,
-        existsInFirestore ? OperationType.UPDATE : OperationType.CREATE,
-        `products/${docId}`,
-      );
-    }
+    setTimeout(() => {
+      setEditingProduct(null);
+      setAdminTab('anuncios');
+    }, 450);
   };
 
   const handleDeleteProduct = async (productId: string) => {
     if (!user || !isOwner) return;
-    try {
-      await deleteDoc(doc(db, 'products', productId));
-      setEditingProduct(null);
-      setAdminTab('anuncios');
-    } catch (error) {
-      handleFirestoreError(
-        error,
-        OperationType.DELETE,
-        `products/${productId}`,
-      );
-    }
+    await postCloudflareDb('delete-product', { id: productId });
+    setFirestoreProducts((prev) => prev.filter((p) => p.id !== productId));
+    setEditingProduct(null);
+    setAdminTab('anuncios');
   };
 
   const handleSavePricingSettings = async (
@@ -954,22 +854,6 @@ export default function App() {
   ): Promise<number> => {
     if (!user || !isOwner) {
       throw new Error('Faça login como administrador para salvar.');
-    }
-    try {
-      await setDoc(doc(db, 'settings', 'pricing'), {
-        plaPerKg: next.plaPerKg,
-        petgPerKg: next.petgPerKg,
-        cuiabaKwhRate: next.cuiabaKwhRate,
-        printerWatts: next.printerWatts,
-        machinePerHour: next.machinePerHour,
-        errorRatePercent: next.errorRatePercent,
-        marginPercent: next.marginPercent,
-        packaging: next.packaging,
-        updatedBy: user.uid,
-        updatedAt: serverTimestamp(),
-      });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, 'settings/pricing');
     }
 
     const candidates = firestoreProducts.filter(
@@ -991,160 +875,79 @@ export default function App() {
       }
     }
 
+    const res = await postCloudflareDb<{
+      pricing: PricingSettings;
+      updatedCount: number;
+    }>('save-pricing', {
+      settings: next,
+      updates,
+    });
+
+    setPricingSettings(res.pricing || next);
     if (updates.length > 0) {
-      try {
-        for (let i = 0; i < updates.length; i += 400) {
-          const chunk = updates.slice(i, i + 400);
-          const batch = writeBatch(db);
-          for (const item of chunk) {
-            batch.update(doc(db, 'products', item.id), {
-              price: item.price,
-              oldPrice: item.oldPrice,
-              ownerId: user.uid,
-              updatedAt: serverTimestamp(),
-            });
-          }
-          await batch.commit();
-        }
-      } catch (error) {
-        handleFirestoreError(error, OperationType.UPDATE, 'products');
-      }
+      const updateMap = new Map(updates.map((u) => [u.id, u]));
+      setFirestoreProducts((prev) =>
+        prev.map((p) => {
+          const u = updateMap.get(p.id);
+          return u ? { ...p, price: u.price, oldPrice: u.oldPrice } : p;
+        }),
+      );
     }
 
-    return updates.length;
+    return res.updatedCount ?? updates.length;
   };
 
   const handleDeleteAllProducts = async () => {
     if (!user || !isOwner) return;
-    try {
-      const batch = writeBatch(db);
-      for (const item of firestoreProducts) {
-        batch.delete(doc(db, 'products', item.id));
-      }
-      batch.set(doc(db, 'settings', 'store'), {
-        clearedByOwner: true,
-        updatedBy: user.uid,
-        updatedAt: serverTimestamp(),
-      });
-      await batch.commit();
-      setEditingProduct(null);
-    } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, 'products');
-    }
-  };
-
-  // Category CRUD (persisted in Firestore /categories/{categoryId})
-  const ensureCategoriesMaterialized = async (): Promise<CategoryItem[]> => {
-    if (firestoreCategories.length > 0) {
-      return categories;
-    }
-    const batch = writeBatch(db);
-    for (const def of DEFAULT_CATEGORIES) {
-      batch.set(doc(db, 'categories', def.id), {
-        label: def.label,
-        order: def.order,
-        icon: def.icon || '',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-    await batch.commit();
-    return DEFAULT_CATEGORIES;
+    await postCloudflareDb('delete-all-products');
+    setFirestoreProducts([]);
+    setEditingProduct(null);
   };
 
   const handleCreateCategory = async (label: string, icon: string) => {
     if (!user || !isOwner) {
       throw new Error('Faça login como administrador para editar seções.');
     }
-    const trimmed = label.trim().slice(0, 60);
-    if (!trimmed) {
-      throw new Error('Digite o nome da nova seção.');
-    }
-    if (RESERVED_SECTION_NAMES.has(normalizeSectionName(trimmed))) {
-      throw new Error('Destaques e Ofertas são automáticos e fixos no menu.');
-    }
-    const cleanIcon = icon.trim().slice(0, 40);
-    const categoryId = sanitizeIdSlug(trimmed);
-    try {
-      const current = await ensureCategoriesMaterialized();
-      const maxOrder = current.reduce((max, c) => Math.max(max, c.order), -1);
-      await setDoc(doc(db, 'categories', categoryId), {
-        label: trimmed,
-        order: maxOrder + 1,
-        icon: cleanIcon,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, `categories/${categoryId}`);
-    }
+    const res = await postCloudflareDb<{ categories: CategoryItem[] }>(
+      'create-category',
+      { label, icon },
+    );
+    setFirestoreCategories(res.categories || []);
   };
 
   const handleUpdateCategory = async (id: string, label: string, icon: string) => {
     if (!user || !isOwner) {
       throw new Error('Faça login como administrador para editar seções.');
     }
-    const trimmed = label.trim().slice(0, 60);
-    if (!trimmed) {
-      throw new Error('O nome da seção não pode ficar vazio.');
-    }
-    if (RESERVED_SECTION_NAMES.has(normalizeSectionName(trimmed))) {
-      throw new Error('Destaques e Ofertas são automáticos e fixos no menu.');
-    }
-    const cleanIcon = icon.trim().slice(0, 40);
-    try {
-      await ensureCategoriesMaterialized();
-      await updateDoc(doc(db, 'categories', id), {
-        label: trimmed,
-        icon: cleanIcon,
-        updatedAt: serverTimestamp(),
-      });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `categories/${id}`);
-    }
+    const res = await postCloudflareDb<{ categories: CategoryItem[] }>(
+      'update-category',
+      { id, label, icon },
+    );
+    setFirestoreCategories(res.categories || []);
   };
 
   const handleMoveCategory = async (id: string, direction: 'up' | 'down') => {
     if (!user || !isOwner) {
       throw new Error('Faça login como administrador para reordenar seções.');
     }
-    try {
-      const current = [...(await ensureCategoriesMaterialized())].sort(
-        (a, b) => a.order - b.order || a.label.localeCompare(b.label, 'pt-BR'),
-      );
-      const index = current.findIndex((c) => c.id === id);
-      const swapIndex = direction === 'up' ? index - 1 : index + 1;
-      if (index === -1 || swapIndex < 0 || swapIndex >= current.length) return;
-
-      const reordered = [...current];
-      const [moved] = reordered.splice(index, 1);
-      reordered.splice(swapIndex, 0, moved);
-
-      const batch = writeBatch(db);
-      reordered.forEach((cat, idx) => {
-        batch.update(doc(db, 'categories', cat.id), {
-          order: idx,
-          updatedAt: serverTimestamp(),
-        });
-      });
-      await batch.commit();
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, 'categories');
-    }
+    const res = await postCloudflareDb<{ categories: CategoryItem[] }>(
+      'move-category',
+      { id, direction },
+    );
+    setFirestoreCategories(res.categories || []);
   };
 
   const handleDeleteCategory = async (id: string) => {
     if (!user || !isOwner) {
       throw new Error('Faça login como administrador para remover seções.');
     }
-    try {
-      await ensureCategoriesMaterialized();
-      await deleteDoc(doc(db, 'categories', id));
-      if (activeSection === id) {
-        setActiveSection('Destaques');
-      }
-    } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `categories/${id}`);
+    const res = await postCloudflareDb<{ categories: CategoryItem[] }>(
+      'delete-category',
+      { id },
+    );
+    setFirestoreCategories(res.categories || []);
+    if (activeSection === id) {
+      setActiveSection('Destaques');
     }
   };
 
@@ -1172,10 +975,6 @@ export default function App() {
 
   const showRank =
     !isSearching && activeSection === 'Destaques';
-
-  const isExtAuthMode =
-    typeof window !== 'undefined' &&
-    new URLSearchParams(window.location.search).get('ext-auth') === '1';
 
   if (isExtAuthMode) {
     return (
@@ -1314,12 +1113,47 @@ export default function App() {
                 </div>
               </div>
 
+              {isOwner && (!firestoreLegacyMerged || legacySyncMessage) && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-4 py-3 text-xs sm:text-sm text-zinc-700 dark:text-zinc-300">
+                  <span>
+                    {legacySyncMessage ||
+                      'Produtos antigos do Firestore serão somados automaticamente ao catálogo assim que a cota liberar.'}
+                  </span>
+                  {!firestoreLegacyMerged && (
+                    <button
+                      type="button"
+                      onClick={() => void attemptLegacyFirestoreMerge(true)}
+                      disabled={legacySyncBusy}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-xs font-medium hover:opacity-90 disabled:opacity-50"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${legacySyncBusy ? 'animate-spin' : ''}`} />
+                      {legacySyncBusy ? 'Sincronizando...' : 'Importar do Firestore'}
+                    </button>
+                  )}
+                </div>
+              )}
+
               {/* Product Grid or Empty State */}
               {!productsLoaded ? (
                 <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-8 sm:p-12 text-center">
                   <p className="text-sm text-zinc-500 dark:text-zinc-400">
                     Carregando catálogo...
                   </p>
+                </div>
+              ) : catalogLoadError && displayedProducts.length === 0 ? (
+                <div className="bg-white dark:bg-zinc-900 border border-amber-200 dark:border-amber-900/60 rounded-2xl p-8 sm:p-10 text-center space-y-4">
+                  <p className="text-sm sm:text-base text-zinc-600 dark:text-zinc-300 max-w-md mx-auto">
+                    {catalogLoadError}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void loadCloudflareCatalog()}
+                    disabled={catalogSyncing}
+                    className="inline-flex items-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-sm font-medium hover:opacity-90 disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-4 h-4 ${catalogSyncing ? 'animate-spin' : ''}`} />
+                    {catalogSyncing ? 'Tentando carregar...' : 'Tentar novamente'}
+                  </button>
                 </div>
               ) : displayedProducts.length === 0 ? (
                 <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-8 sm:p-12 text-center">

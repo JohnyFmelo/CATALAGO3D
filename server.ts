@@ -1,8 +1,10 @@
-import 'dotenv/config';
+import dotenv from 'dotenv';
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import dbHandler from './api/db';
+import { getActiveDbBackend, isD1Configured } from './lib/cloudflareDb';
 import {
   isR2Configured,
   uploadDataUrlToR2,
@@ -11,6 +13,11 @@ import {
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+const localEnvPath = path.resolve(__dirname, '.env');
+if (fs.existsSync(localEnvPath)) {
+  dotenv.config({ path: localEnvPath, override: true });
+}
 
 const ALLOWED_PAGE_HOSTS = ['makerworld.com', 'www.makerworld.com', 'makerworld.com.cn', 'www.makerworld.com.cn'];
 const ALLOWED_IMAGE_HOST_SUFFIXES = ['makerworld.com', 'makerworld.com.cn', 'bblmw.com'];
@@ -213,7 +220,16 @@ async function startServer() {
   app.use('/downloads', express.static(path.resolve(__dirname, 'public/downloads')));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, r2Configured: isR2Configured() });
+    res.json({
+      ok: true,
+      r2Configured: isR2Configured(),
+      d1Configured: isD1Configured(),
+      dbBackend: getActiveDbBackend(),
+    });
+  });
+
+  app.all('/api/db', async (req, res) => {
+    await dbHandler(req, res);
   });
 
   app.options('/api/r2-upload', (req, res) => {

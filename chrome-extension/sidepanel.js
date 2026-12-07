@@ -459,34 +459,21 @@ async function syncPublicCategories(force = false) {
   lastCategoriesSyncAt = now;
 
   try {
-    const base = firestoreBaseUrl();
-    const res = await fetch(`${base}:runQuery`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        structuredQuery: {
-          from: [{ collectionId: 'categories' }],
-          limit: 100,
-        },
-      }),
+    const baseUrl = await resolveWorkingAppUrl();
+    const res = await fetch(`${baseUrl}/api/db`, {
+      method: 'GET',
+      cache: 'no-store',
     });
     if (!res.ok) return;
-    const rows = await res.json();
-    if (!Array.isArray(rows)) return;
-
-    const loaded = rows
-      .map((row) => row?.document)
-      .filter((d) => d && typeof d.name === 'string')
-      .map((d) => {
-        const id = d.name.split('/').pop();
-        const f = d.fields || {};
-        return {
-          id,
-          label: f.label?.stringValue || id,
-          order: readNumField(f.order, 0),
-        };
-      })
-      .filter((cat) => !RESERVED_SECTION_NAMES.has(normalizeSectionName(cat.label)));
+    const data = await res.json();
+    const rawCats = Array.isArray(data?.categories) ? data.categories : [];
+    const loaded = rawCats
+      .map((c) => ({
+        id: String(c?.id || ''),
+        label: String(c?.label || c?.id || ''),
+        order: Number(c?.order) || 0,
+      }))
+      .filter((cat) => cat.id && !RESERVED_SECTION_NAMES.has(normalizeSectionName(cat.label)));
 
     if (loaded.length > 0) {
       categories = loaded;
@@ -502,50 +489,78 @@ async function syncPublicCategories(force = false) {
 }
 
 async function syncStoreMetadata(force = false) {
-  void syncPublicCategories(force);
-  if (!authState) return;
+  if (!authState) {
+    void syncPublicCategories(force);
+    return;
+  }
   if (!force) {
     const cached = await chrome.storage.local.get(['pricingSyncedAt']);
     if (
       cached.pricingSyncedAt &&
       Date.now() - cached.pricingSyncedAt < METADATA_CACHE_TTL_MS
     ) {
+      void syncPublicCategories(false);
       return;
     }
   }
   try {
     let token = await ensureFreshToken();
-    const base = firestoreBaseUrl();
+    const baseUrl = await resolveWorkingAppUrl();
 
-    let priceRes = await fetch(`${base}/settings/pricing`, {
+    let res = await fetch(`${baseUrl}/api/db`, {
+      method: 'GET',
       headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store',
     });
-    if (priceRes.status === 401 && authState) {
+    if (res.status === 401 && authState) {
       authState = { ...authState, obtainedAt: 0 };
       token = await ensureFreshToken();
-      priceRes = await fetch(`${base}/settings/pricing`, {
+      res = await fetch(`${baseUrl}/api/db`, {
+        method: 'GET',
         headers: { Authorization: `Bearer ${token}` },
+        cache: 'no-store',
       });
     }
 
-    if (priceRes.ok) {
-      const priceJson = await priceRes.json();
-      const f = priceJson.fields || {};
-      pricingSettings = {
-        plaPerKg: readNumField(f.plaPerKg, DEFAULT_PRICING.plaPerKg),
-        petgPerKg: readNumField(f.petgPerKg, DEFAULT_PRICING.petgPerKg),
-        cuiabaKwhRate: readNumField(f.cuiabaKwhRate, DEFAULT_PRICING.cuiabaKwhRate),
-        printerWatts: readNumField(f.printerWatts, DEFAULT_PRICING.printerWatts),
-        machinePerHour: readNumField(f.machinePerHour, DEFAULT_PRICING.machinePerHour),
-        errorRatePercent: readNumField(f.errorRatePercent, DEFAULT_PRICING.errorRatePercent),
-        marginPercent: readNumField(f.marginPercent, DEFAULT_PRICING.marginPercent),
-        packaging: readNumField(f.packaging, DEFAULT_PRICING.packaging),
-      };
-      updateLiveCalc();
-      await chrome.storage.local.set({
-        cachedPricingSettings: pricingSettings,
-        pricingSyncedAt: Date.now(),
-      });
+    if (res.ok) {
+      const data = await res.json();
+      const rawCats = Array.isArray(data?.categories) ? data.categories : [];
+      if (rawCats.length > 0) {
+        const loadedCats = rawCats
+          .map((c) => ({
+            id: String(c?.id || ''),
+            label: String(c?.label || c?.id || ''),
+            order: Number(c?.order) || 0,
+          }))
+          .filter((cat) => cat.id && !RESERVED_SECTION_NAMES.has(normalizeSectionName(cat.label)));
+        if (loadedCats.length > 0) {
+          categories = loadedCats;
+          renderCategories();
+          await chrome.storage.local.set({
+            cachedCategories: loadedCats,
+            categoriesSyncedAt: Date.now(),
+          });
+        }
+      }
+
+      if (data?.pricing && typeof data.pricing === 'object') {
+        const p = data.pricing;
+        pricingSettings = {
+          plaPerKg: Number(p.plaPerKg ?? DEFAULT_PRICING.plaPerKg),
+          petgPerKg: Number(p.petgPerKg ?? DEFAULT_PRICING.petgPerKg),
+          cuiabaKwhRate: Number(p.cuiabaKwhRate ?? DEFAULT_PRICING.cuiabaKwhRate),
+          printerWatts: Number(p.printerWatts ?? DEFAULT_PRICING.printerWatts),
+          machinePerHour: Number(p.machinePerHour ?? DEFAULT_PRICING.machinePerHour),
+          errorRatePercent: Number(p.errorRatePercent ?? DEFAULT_PRICING.errorRatePercent),
+          marginPercent: Number(p.marginPercent ?? DEFAULT_PRICING.marginPercent),
+          packaging: Number(p.packaging ?? DEFAULT_PRICING.packaging),
+        };
+        updateLiveCalc();
+        await chrome.storage.local.set({
+          cachedPricingSettings: pricingSettings,
+          pricingSyncedAt: Date.now(),
+        });
+      }
     }
   } catch {
     // Keep defaults silently
@@ -1074,88 +1089,37 @@ async function handlePublish(e) {
       }),
     );
 
-    const proj = authState.projectId || FIREBASE_PROJECT_ID;
-    const dbId = authState.databaseId || FIREBASE_DATABASE_ID;
-    const docPrefix = `projects/${proj}/databases/${dbId}/documents`;
-
-    const commitBody = {
-      writes: [
-        {
-          currentDocument: { exists: false },
-          update: {
-            name: `${docPrefix}/products/${docId}`,
-            fields: {
-              name: { stringValue: name },
-              section: { stringValue: section },
-              material: { stringValue: material },
-              price: { doubleValue: price },
-              oldPrice: { doubleValue: oldPrice },
-              emoji: { stringValue: '📦' },
-              description: { stringValue: description },
-              photo: { stringValue: finalPhotos[0] || '' },
-              photos: {
-                arrayValue: {
-                  values: finalPhotos.slice(0, 10).map((p) => ({ stringValue: p })),
-                },
-              },
-              makerWorldUrl: { stringValue: makerWorldUrl },
-              hours: { doubleValue: hours },
-              grams: { doubleValue: grams },
-              clicks: { integerValue: '0' },
-              searches: { integerValue: '0' },
-              manualPrice: { booleanValue: manualPrice },
-              colors: {
-                arrayValue: {
-                  values: selectedColors.slice(0, 20).map((c) => ({ stringValue: c })),
-                },
-              },
-              ownerId: { stringValue: authState.uid },
-              contactKey: { stringValue: contactKey },
-            },
-          },
-          updateTransforms: [
-            { fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' },
-            { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
-          ],
-        },
-        {
-          update: {
-            name: `${docPrefix}/settings/store`,
-            fields: {
-              clearedByOwner: { booleanValue: false },
-              updatedBy: { stringValue: authState.uid },
-            },
-          },
-          updateTransforms: [
-            { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
-          ],
-        },
-      ],
-    };
-
-    const res = await fetch(
-      `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(proj)}/databases/${encodeURIComponent(dbId)}/documents:commit`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify(commitBody),
+    const res = await fetch(`${uploadBase}/api/db`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
       },
-    );
+      body: JSON.stringify({
+        action: 'save-product',
+        id: docId,
+        name,
+        section,
+        material,
+        price,
+        oldPrice,
+        emoji: '📦',
+        description,
+        photo: finalPhotos[0] || '',
+        photos: finalPhotos.slice(0, 10),
+        makerWorldUrl,
+        hours,
+        grams,
+        manualPrice,
+        colors: selectedColors.slice(0, 20),
+        contactKey,
+      }),
+    });
 
     if (!res.ok) {
       const errJson = await res.json().catch(() => ({}));
-      const rawMsg = String(errJson?.error?.message || `Erro HTTP ${res.status}`);
-      const isQuota =
-        res.status === 429 ||
-        /quota limit exceeded|resource_exhausted/i.test(rawMsg);
-      throw new Error(
-        isQuota
-          ? 'Limite diário gratuito de leituras do Firebase atingido. Aguarde a virada do dia (ou ative o plano Blaze no Firebase) e tente novamente.'
-          : rawMsg,
-      );
+      const rawMsg = String(errJson?.error || `Erro HTTP ${res.status}`);
+      throw new Error(rawMsg);
     }
 
     resetForm();
