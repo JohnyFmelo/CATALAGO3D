@@ -4,12 +4,15 @@ import {
   ExternalLink,
   Link2Off,
   Lock,
+  PanelRight,
   Pencil,
   Scale,
   TrendingDown,
   TrendingUp,
   X,
 } from 'lucide-react';
+import { useState } from 'react';
+import { ChromeExtensionModal } from './ChromeExtensionModal';
 import {
   CategoryItem,
   PricingSettings,
@@ -45,6 +48,8 @@ export function AdminListingsView({
   onManageCategories,
   onClose,
 }: AdminListingsViewProps) {
+  const [extensionModalOpen, setExtensionModalOpen] = useState(false);
+
   return (
     <section className="max-w-3xl mx-auto space-y-5 pb-24">
       <div className="flex items-center justify-between gap-3 pb-4 border-b border-zinc-200 dark:border-zinc-800">
@@ -52,6 +57,15 @@ export function AdminListingsView({
           Anúncios ({products.length})
         </h2>
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setExtensionModalOpen(true)}
+            className="min-h-[44px] px-3.5 py-2 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-zinc-800 dark:text-zinc-100 text-xs sm:text-sm font-medium flex items-center gap-1.5 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+          >
+            <PanelRight className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Extensão Chrome</span>
+            <span className="sm:hidden">Extensão</span>
+          </button>
           {onManageCategories && (
             <button
               type="button"
@@ -249,6 +263,11 @@ export function AdminListingsView({
           })}
         </div>
       )}
+
+      <ChromeExtensionModal
+        open={extensionModalOpen}
+        onClose={() => setExtensionModalOpen(false)}
+      />
     </section>
   );
 }

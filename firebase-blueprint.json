@@ -13,7 +13,7 @@
         "emoji": { "type": "string", "maxLength": 16 },
         "description": { "type": "string", "maxLength": 1200 },
         "photo": { "type": "string", "maxLength": 180000 },
-        "photos": { "type": "array" },
+        "photos": { "type": "array", "description": "Up to 10 gallery image URLs/data URLs." },
         "makerWorldUrl": { "type": "string", "maxLength": 500 },
         "hours": { "type": "number" },
         "grams": { "type": "number" },

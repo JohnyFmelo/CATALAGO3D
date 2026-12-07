@@ -381,71 +381,134 @@ export function SidebarNav({
 
   return (
     <>
-      {/* Mobile Compact Header with Brand Cube Emblem & Inline Search */}
-      <header className="lg:hidden bg-white dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 px-4 py-2.5 flex items-center justify-between gap-2.5 min-h-[65px]">
-        {mobileSearchOpen ? (
-          <div className="flex items-center gap-2 w-full">
-            <div className="relative flex-1 min-w-0">
-              <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                ref={mobileSearchInputRef}
-                type="search"
-                aria-label="Buscar produto"
-                value={searchQuery}
-                onChange={(e) => onSearchChange(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') {
-                    onSearchChange('');
-                    setMobileSearchOpen(false);
-                  }
-                }}
-                placeholder="Buscar produto"
-                className="w-full min-h-[42px] pl-10 pr-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-sm text-zinc-900 dark:text-zinc-50 placeholder-zinc-400 focus:outline-none focus:border-zinc-900 dark:focus:border-zinc-100"
-              />
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                onSearchChange('');
-                setMobileSearchOpen(false);
-              }}
-              aria-label="Fechar busca"
-              className="min-w-[44px] min-h-[44px] -mr-1.5 rounded-xl flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors shrink-0"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
-        ) : (
-          <>
-            <button
-              type="button"
-              onClick={() => setDrawerOpen(true)}
-              aria-label="Abrir menu lateral"
-              className="min-w-[44px] min-h-[44px] -ml-1.5 rounded-xl flex items-center justify-center text-zinc-900 dark:text-zinc-50 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors shrink-0"
-            >
-              <Menu className="w-5 h-5" />
-            </button>
-
-            <div className="flex items-center gap-2.5 flex-1 min-w-0">
-              <BrandLogo variant="compact" />
-              <div className="min-w-0">
-                <h1 className="text-base font-bold tracking-tight text-zinc-900 dark:text-zinc-50 truncate">
-                  Criar Studio 3D
-                </h1>
+      {/* Mobile Sticky Header with Labeled Menu Button, Brand Cube Emblem & Quick Categories Bar */}
+      <div className="lg:hidden sticky top-0 z-30 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-md border-b border-zinc-200 dark:border-zinc-800">
+        <header className="px-3 sm:px-4 py-2 flex items-center justify-between gap-2 min-h-[60px]">
+          {mobileSearchOpen ? (
+            <div className="flex items-center gap-2 w-full">
+              <div className="relative flex-1 min-w-0">
+                <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  ref={mobileSearchInputRef}
+                  type="search"
+                  aria-label="Buscar produto"
+                  value={searchQuery}
+                  onChange={(e) => onSearchChange(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      onSearchChange('');
+                      setMobileSearchOpen(false);
+                    }
+                  }}
+                  placeholder="Buscar produto"
+                  className="w-full min-h-[42px] pl-10 pr-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-sm text-zinc-900 dark:text-zinc-50 placeholder-zinc-400 focus:outline-none focus:border-zinc-900 dark:focus:border-zinc-100"
+                />
               </div>
+              <button
+                type="button"
+                onClick={() => {
+                  onSearchChange('');
+                  setMobileSearchOpen(false);
+                }}
+                aria-label="Fechar busca"
+                className="min-w-[42px] min-h-[42px] rounded-xl flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors shrink-0"
+              >
+                <X className="w-5 h-5" />
+              </button>
             </div>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => setDrawerOpen(true)}
+                aria-label="Abrir menu lateral"
+                className="min-w-[40px] min-h-[40px] rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/80 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-900 dark:text-zinc-50 flex items-center justify-center transition-colors shrink-0"
+              >
+                <Menu className="w-5 h-5" />
+              </button>
 
-            <button
-              type="button"
-              onClick={() => setMobileSearchOpen(true)}
-              aria-label="Buscar produto"
-              className="min-w-[44px] min-h-[44px] -mr-1.5 rounded-xl flex items-center justify-center text-zinc-900 dark:text-zinc-50 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors shrink-0"
-            >
-              <Search className="w-5 h-5" />
-            </button>
-          </>
-        )}
-      </header>
+              <div className="flex items-center gap-2 flex-1 min-w-0">
+                <BrandLogo variant="compact" />
+                <div className="min-w-0">
+                  <h1 className="text-sm sm:text-base font-bold tracking-tight text-zinc-900 dark:text-zinc-50 truncate">
+                    Criar Studio 3D
+                  </h1>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setMobileSearchOpen(true)}
+                aria-label="Buscar produto"
+                className="min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center text-zinc-900 dark:text-zinc-50 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors shrink-0"
+              >
+                <Search className="w-5 h-5" />
+              </button>
+            </>
+          )}
+        </header>
+
+        {/* Horizontal Scrollable Categories Strip on Mobile */}
+        <nav
+          aria-label="Navegação rápida de categorias"
+          className="flex items-center gap-1.5 overflow-x-auto no-scrollbar px-3 sm:px-4 pb-2.5 pt-0.5"
+        >
+          {fixedItems.map((item) => {
+            const active = !isManagingCategories && activeSection === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => handleNavClick(item.id)}
+                aria-current={active ? 'page' : undefined}
+                className={`min-h-[34px] px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap flex items-center gap-1.5 border transition-colors shrink-0 ${
+                  active
+                    ? 'bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-900 dark:border-zinc-100'
+                    : 'bg-zinc-50 dark:bg-zinc-800/70 text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-zinc-700/80 hover:bg-zinc-100 dark:hover:bg-zinc-800'
+                }`}
+              >
+                {item.id === 'Destaques' ? (
+                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <Tag className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span>{item.label}</span>
+                {typeof item.count === 'number' && item.count > 0 && (
+                  <span
+                    className={`font-mono-num text-[10px] ${
+                      active
+                        ? 'text-zinc-300 dark:text-zinc-600'
+                        : 'text-zinc-500 dark:text-zinc-400'
+                    }`}
+                  >
+                    {item.count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+
+          {categoryItems.map((item) => {
+            const active = !isManagingCategories && activeSection === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => handleNavClick(item.id)}
+                aria-current={active ? 'page' : undefined}
+                className={`min-h-[34px] px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap flex items-center gap-1.5 border transition-colors shrink-0 ${
+                  active
+                    ? 'bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-900 dark:border-zinc-100'
+                    : 'bg-zinc-50 dark:bg-zinc-800/70 text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-zinc-700/80 hover:bg-zinc-100 dark:hover:bg-zinc-800'
+                }`}
+              >
+                <CategoryIcon name={item.icon} className="w-3.5 h-3.5 shrink-0" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+      </div>
 
       {/* Mobile Slide-out Sidebar Drawer */}
       {drawerOpen && (

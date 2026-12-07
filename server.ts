@@ -204,6 +204,7 @@ async function fetchImageAsDataUrl(imageUrl: string): Promise<string | null> {
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
+  app.use('/downloads', express.static(path.resolve(__dirname, 'public/downloads')));
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });

@@ -10,8 +10,6 @@ interface ProductCardProps {
   product: Product;
   sectionLabel: string;
   rank?: number;
-  counterType: 'clicks' | 'searches';
-  counterValue: number;
   onSelect: (product: Product) => void;
 }
 
@@ -19,18 +17,12 @@ export function ProductCard({
   product,
   sectionLabel,
   rank,
-  counterType,
-  counterValue,
   onSelect,
 }: ProductCardProps) {
   const discount = getDiscountPercent(product.price, product.oldPrice);
   const colors = normalizeProductColors(product.colors);
   const visibleColors = colors.slice(0, 5);
   const extraColorsCount = colors.length - visibleColors.length;
-  const counterLabel =
-    counterType === 'searches'
-      ? `${counterValue} ${counterValue === 1 ? 'busca' : 'buscas'}`
-      : `${counterValue} ${counterValue === 1 ? 'clique' : 'cliques'}`;
 
   return (
     <button
@@ -62,10 +54,9 @@ export function ProductCard({
 
       <div className="flex-1 p-4 flex flex-col justify-between gap-3">
         <div className="space-y-1">
-          <div className="flex items-center justify-between gap-2 text-xs text-zinc-500 dark:text-zinc-400">
-            <span className="truncate">{sectionLabel}</span>
-            <span className="font-mono-num shrink-0">{counterLabel}</span>
-          </div>
+          <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
+            {sectionLabel}
+          </p>
 
           <h3 className="text-[15px] sm:text-base font-semibold text-zinc-900 dark:text-zinc-50 leading-snug line-clamp-2">
             {product.name}

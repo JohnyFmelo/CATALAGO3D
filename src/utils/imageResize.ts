@@ -37,27 +37,27 @@ export async function resizeDataUrl(sourceUrl: string): Promise<ResizedPhoto> {
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
 
-  // Compress so multiple gallery photos (up to 4) fit comfortably in Firestore docs
-  const qualities = [0.76, 0.64, 0.52, 0.4];
-  let dataUrl = canvas.toDataURL('image/jpeg', 0.76);
+  // Compress so multiple gallery photos (up to 10) fit comfortably in Firestore docs (< 1 MB)
+  const qualities = [0.72, 0.58, 0.45, 0.34];
+  let dataUrl = canvas.toDataURL('image/jpeg', 0.72);
 
   for (const quality of qualities) {
     dataUrl = canvas.toDataURL('image/jpeg', quality);
-    if (dataUrl.length <= 95000) {
+    if (dataUrl.length <= 70000) {
       break;
     }
   }
 
-  if (dataUrl.length > 95000) {
+  if (dataUrl.length > 70000) {
     const smallCanvas = document.createElement('canvas');
     smallCanvas.width = Math.max(1, Math.round(canvas.width * 0.65));
     smallCanvas.height = Math.max(1, Math.round(canvas.height * 0.65));
     const smallCtx = smallCanvas.getContext('2d');
     if (smallCtx) {
       smallCtx.drawImage(canvas, 0, 0, smallCanvas.width, smallCanvas.height);
-      for (const quality of [0.55, 0.42, 0.3]) {
+      for (const quality of [0.52, 0.4, 0.28]) {
         dataUrl = smallCanvas.toDataURL('image/jpeg', quality);
-        if (dataUrl.length <= 135000) {
+        if (dataUrl.length <= 75000) {
           break;
         }
       }

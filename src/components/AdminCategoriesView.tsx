@@ -82,7 +82,7 @@ function IconPicker({
         </div>
       </div>
 
-      <div className="grid grid-cols-7 sm:grid-cols-10 gap-1.5 max-h-36 overflow-y-auto pr-0.5">
+      <div className="grid grid-cols-7 sm:grid-cols-10 gap-1.5 max-h-48 overflow-y-auto pr-0.5">
         <button
           type="button"
           onClick={() => onSelect('')}

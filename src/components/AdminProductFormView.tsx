@@ -120,14 +120,14 @@ export function AdminProductFormView({
       if (editingProduct.photo) merged.push(editingProduct.photo);
       if (Array.isArray(editingProduct.photos)) {
         for (const p of editingProduct.photos) {
-          if (p && !merged.includes(p) && merged.length < 4) merged.push(p);
+          if (p && !merged.includes(p) && merged.length < 10) merged.push(p);
         }
       }
       setPhotos(merged);
       setCoverIndex(0);
       setPhotoStatus(
         merged.length > 0
-          ? `${merged.length}/4 ${merged.length === 1 ? 'foto carregada' : 'fotos carregadas'}`
+          ? `${merged.length}/10 ${merged.length === 1 ? 'foto carregada' : 'fotos carregadas'}`
           : 'Nenhuma foto selecionada',
       );
     } else {
@@ -162,20 +162,20 @@ export function AdminProductFormView({
       }
 
       setPhotos((prev) => {
-        if (prev.length >= 4) {
-          setPhotoStatus('Limite de 4 fotos atingido. Remova uma para adicionar outra.');
+        if (prev.length >= 10) {
+          setPhotoStatus('Limite de 10 fotos atingido. Remova uma para adicionar outra.');
           return prev;
         }
         const next = [...prev];
         for (const item of resizedList) {
-          if (next.length >= 4) break;
+          if (next.length >= 10) break;
           if (!next.includes(item.dataUrl)) {
             next.push(item.dataUrl);
           }
         }
         const lastKb = resizedList[resizedList.length - 1]?.sizeKb || 0;
         setPhotoStatus(
-          `${next.length}/4 ${next.length === 1 ? 'foto pronta' : 'fotos prontas'}${lastKb ? ` (${lastKb} KB)` : ''}`,
+          `${next.length}/10 ${next.length === 1 ? 'foto pronta' : 'fotos prontas'}${lastKb ? ` (${lastKb} KB)` : ''}`,
         );
         return next;
       });
@@ -224,10 +224,10 @@ export function AdminProductFormView({
           try {
             const resized = await resizeDataUrl(text);
             setPhotos((prev) => {
-              if (prev.length >= 4 || prev.includes(resized.dataUrl)) return prev;
+              if (prev.length >= 10 || prev.includes(resized.dataUrl)) return prev;
               const next = [...prev, resized.dataUrl];
               setPhotoStatus(
-                `${next.length}/4 ${next.length === 1 ? 'foto pronta' : 'fotos prontas'} (${resized.sizeKb} KB)`,
+                `${next.length}/10 ${next.length === 1 ? 'foto pronta' : 'fotos prontas'} (${resized.sizeKb} KB)`,
               );
               return next;
             });
@@ -369,7 +369,7 @@ export function AdminProductFormView({
         setCoverIndex((curr) =>
           curr === idx ? 0 : curr > idx ? curr - 1 : curr,
         );
-        setPhotoStatus(`${updated.length}/4 fotos selecionadas`);
+        setPhotoStatus(`${updated.length}/10 fotos selecionadas`);
       }
       return updated;
     });
@@ -419,7 +419,7 @@ export function AdminProductFormView({
         emoji: (emoji.trim() || '📦').slice(0, 16),
         description: description.trim().slice(0, 1200),
         photo: orderedPhotos[0] || '',
-        photos: orderedPhotos.slice(0, 4),
+        photos: orderedPhotos.slice(0, 10),
         makerWorldUrl: makerWorldUrl.trim().slice(0, 500),
         hours: Math.min(1000, hours),
         grams: Math.min(50000, grams),
@@ -1015,7 +1015,7 @@ export function AdminProductFormView({
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <div>
               <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">
-                Fotos do produto ({photos.length}/4)
+                Fotos do produto ({photos.length}/10)
               </h3>
               <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 flex items-center gap-1.5">
                 <ClipboardPaste className="w-3.5 h-3.5 shrink-0" />
@@ -1023,7 +1023,7 @@ export function AdminProductFormView({
               </p>
             </div>
 
-            {photos.length < 4 && (
+            {photos.length < 10 && (
               <label className="min-h-[42px] px-3.5 py-2 rounded-xl bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-xs sm:text-sm font-medium flex items-center gap-2 cursor-pointer hover:opacity-90 transition-opacity shrink-0">
                 <Camera className="w-4 h-4" />
                 <span>Adicionar fotos</span>

@@ -22,10 +22,12 @@ import {
 } from 'firebase/firestore';
 import { Search, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import firebaseConfig from '../firebase-applet-config.json';
 import { AdminCategoriesView } from './components/AdminCategoriesView';
 import { AdminListingsView } from './components/AdminListingsView';
 import { AdminPricingView } from './components/AdminPricingView';
 import { AdminProductFormView } from './components/AdminProductFormView';
+import { ExtensionAuthScreen } from './components/ExtensionAuthScreen';
 import { MyOrdersView } from './components/MyOrdersView';
 import { OwnerBottomBar } from './components/OwnerBottomBar';
 import { ProductCard } from './components/ProductCard';
@@ -45,7 +47,6 @@ import {
   CustomerOrder,
   DEFAULT_CATEGORIES,
   DEFAULT_PRICING_SETTINGS,
-  DestaquesTab,
   FilamentMaterial,
   NavSection,
   OrderStatus,
@@ -142,7 +143,6 @@ export default function App() {
 
   // Storefront navigation & search
   const [activeSection, setActiveSection] = useState<NavSection>('Destaques');
-  const [destaquesTab, setDestaquesTab] = useState<DestaquesTab>('clicados');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
 
@@ -258,6 +258,55 @@ export default function App() {
       setAuthError('Não foi possível concluir o login Google. Tente novamente.');
     });
   }, []);
+
+  // Automatically syncs logged-in owner credentials with the Chrome Side Panel extension
+  useEffect(() => {
+    if (!authReady || !user || !isOwner) return;
+
+    const pushAuthToExtension = async () => {
+      try {
+        const idToken = await user.getIdToken();
+        window.postMessage(
+          {
+            type: 'CRIAR_STUDIO_EXT_AUTH',
+            closeTab: false,
+            payload: {
+              uid: user.uid,
+              email: user.email || '',
+              displayName: user.displayName || '',
+              photoURL: user.photoURL || '',
+              idToken,
+              refreshToken: user.refreshToken || '',
+              apiKey: firebaseConfig.apiKey,
+              projectId: firebaseConfig.projectId,
+              databaseId: firebaseConfig.firestoreDatabaseId,
+              appUrl: window.location.origin,
+              obtainedAt: Date.now(),
+            },
+          },
+          window.location.origin,
+        );
+      } catch {
+        // Ignore silent sync failures
+      }
+    };
+
+    void pushAuthToExtension();
+
+    const handleSyncRequest = (event: MessageEvent) => {
+      if (
+        event.source === window &&
+        event.data &&
+        typeof event.data === 'object' &&
+        event.data.type === 'CRIAR_STUDIO_EXT_REQUEST_SYNC'
+      ) {
+        void pushAuthToExtension();
+      }
+    };
+
+    window.addEventListener('message', handleSyncRequest);
+    return () => window.removeEventListener('message', handleSyncRequest);
+  }, [authReady, user, isOwner]);
 
   // Public real-time categories listener
   useEffect(() => {
@@ -591,11 +640,6 @@ export default function App() {
     }
 
     if (activeSection === 'Destaques') {
-      if (destaquesTab === 'procurados') {
-        return [...products]
-          .sort((a, b) => b.searches - a.searches || b.clicks - a.clicks)
-          .slice(0, 8);
-      }
       return [...products]
         .sort((a, b) => b.clicks - a.clicks || b.searches - a.searches)
         .slice(0, 8);
@@ -622,7 +666,6 @@ export default function App() {
     matchesQuery,
     searchQuery,
     activeSection,
-    destaquesTab,
   ]);
 
   // Handlers
@@ -1130,12 +1173,21 @@ export default function App() {
   const showRank =
     !isSearching && activeSection === 'Destaques';
 
-  const counterType: 'clicks' | 'searches' =
-    !isSearching &&
-    activeSection === 'Destaques' &&
-    destaquesTab === 'procurados'
-      ? 'searches'
-      : 'clicks';
+  const isExtAuthMode =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('ext-auth') === '1';
+
+  if (isExtAuthMode) {
+    return (
+      <ExtensionAuthScreen
+        user={user}
+        authReady={authReady}
+        isOwner={isOwner}
+        authError={authError}
+        onLoginClick={handleLogin}
+      />
+    );
+  }
 
   return (
     <div className="min-h-screen flex flex-col lg:flex-row bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-50">
@@ -1233,44 +1285,11 @@ export default function App() {
             />
           ) : (
             <div className="space-y-4 sm:space-y-6">
-              {/* Storefront Header / Tabs + Desktop Search */}
+              {/* Storefront Header + Desktop Search */}
               <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                {activeSection === 'Destaques' && !isSearching ? (
-                  <div
-                    role="tablist"
-                    aria-label="Filtros de destaques"
-                    className="inline-flex items-center gap-1 p-1 rounded-xl bg-zinc-200/75 dark:bg-zinc-800/80 max-w-full overflow-x-auto no-scrollbar self-start"
-                  >
-                    {(
-                      [
-                        { id: 'clicados', label: 'Mais clicados' },
-                        { id: 'procurados', label: 'Mais procurados' },
-                      ] as { id: DestaquesTab; label: string }[]
-                    ).map((tab) => {
-                      const active = destaquesTab === tab.id;
-                      return (
-                        <button
-                          key={tab.id}
-                          type="button"
-                          role="tab"
-                          aria-selected={active}
-                          onClick={() => setDestaquesTab(tab.id)}
-                          className={`min-h-[40px] px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-zinc-900 dark:focus-visible:outline-zinc-100 ${
-                            active
-                              ? 'bg-white text-zinc-900 shadow-xs dark:bg-zinc-900 dark:text-zinc-50'
-                              : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-50'
-                          }`}
-                        >
-                          {tab.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <h2 className="text-xl sm:text-3xl font-bold tracking-tight text-zinc-900 dark:text-zinc-50 text-balance">
-                    {mainTitle}
-                  </h2>
-                )}
+                <h2 className="text-xl sm:text-3xl font-bold tracking-tight text-zinc-900 dark:text-zinc-50 text-balance">
+                  {mainTitle}
+                </h2>
 
                 <div className="hidden lg:block relative w-72 shrink-0">
                   <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -1318,12 +1337,6 @@ export default function App() {
                       product={product}
                       sectionLabel={getCategoryLabel(product.section, categories)}
                       rank={showRank ? index + 1 : undefined}
-                      counterType={counterType}
-                      counterValue={
-                        counterType === 'searches'
-                          ? product.searches
-                          : product.clicks
-                      }
                       onSelect={handleSelectProduct}
                     />
                   ))}

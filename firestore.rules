@@ -56,7 +56,7 @@ service cloud.firestore {
 
     function isValidPhotosList(photos) {
       return photos is list
-        && photos.size() <= 4
+        && photos.size() <= 10
         && (photos.size() == 0 || (photos[0] is string && photos[0].size() <= 140000));
     }
 
