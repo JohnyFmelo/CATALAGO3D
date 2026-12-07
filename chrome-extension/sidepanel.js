@@ -1,4 +1,5 @@
-const DEFAULT_APP_URL =
+const DEFAULT_APP_URL = 'https://criarstudio3d.vercel.app';
+const FALLBACK_DEV_URL =
   'https://ais-dev-sz6cfdrq3f2gpdtzuipudb-682875553486.us-west2.run.app';
 const FALLBACK_PRE_URL =
   'https://ais-pre-sz6cfdrq3f2gpdtzuipudb-682875553486.us-west2.run.app';
@@ -19,7 +20,7 @@ const DEFAULT_PRICING = {
   petgPerKg: 145,
   cuiabaKwhRate: 1.05,
   printerWatts: 150,
-  machinePerHour: 3,
+  machinePerHour: 1.3,
   errorRatePercent: 10,
   marginPercent: 60,
   packaging: 2,
@@ -450,9 +451,11 @@ function readNumField(field, fallback) {
   return fallback;
 }
 
+const METADATA_CACHE_TTL_MS = 10 * 60 * 1000;
+
 async function syncPublicCategories(force = false) {
   const now = Date.now();
-  if (!force && now - lastCategoriesSyncAt < 4000) return;
+  if (!force && now - lastCategoriesSyncAt < METADATA_CACHE_TTL_MS) return;
   lastCategoriesSyncAt = now;
 
   try {
@@ -488,15 +491,28 @@ async function syncPublicCategories(force = false) {
     if (loaded.length > 0) {
       categories = loaded;
       renderCategories();
+      await chrome.storage.local.set({
+        cachedCategories: loaded,
+        categoriesSyncedAt: now,
+      });
     }
   } catch {
     // Keep current categories silently
   }
 }
 
-async function syncStoreMetadata() {
-  void syncPublicCategories(true);
+async function syncStoreMetadata(force = false) {
+  void syncPublicCategories(force);
   if (!authState) return;
+  if (!force) {
+    const cached = await chrome.storage.local.get(['pricingSyncedAt']);
+    if (
+      cached.pricingSyncedAt &&
+      Date.now() - cached.pricingSyncedAt < METADATA_CACHE_TTL_MS
+    ) {
+      return;
+    }
+  }
   try {
     let token = await ensureFreshToken();
     const base = firestoreBaseUrl();
@@ -526,6 +542,10 @@ async function syncStoreMetadata() {
         packaging: readNumField(f.packaging, DEFAULT_PRICING.packaging),
       };
       updateLiveCalc();
+      await chrome.storage.local.set({
+        cachedPricingSettings: pricingSettings,
+        pricingSyncedAt: Date.now(),
+      });
     }
   } catch {
     // Keep defaults silently
@@ -935,7 +955,6 @@ async function handleCaptureTab() {
   const statusEl = el('capture-status');
   statusEl.textContent = 'Lendo página atual...';
   setSubmitStatus('', '');
-  void syncPublicCategories();
 
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -1029,6 +1048,32 @@ async function handlePublish(e) {
 
   try {
     const token = await ensureFreshToken();
+    const uploadBase = await resolveWorkingAppUrl();
+    const finalPhotos = await Promise.all(
+      orderedPhotos.slice(0, 10).map(async (photoItem) => {
+        if (!photoItem || !photoItem.startsWith('data:image/')) {
+          return photoItem;
+        }
+        try {
+          const upRes = await fetch(`${uploadBase}/api/r2-upload`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ dataUrl: photoItem }),
+          });
+          if (!upRes.ok) return photoItem;
+          const upData = await upRes.json();
+          return typeof upData?.url === 'string' && upData.url.startsWith('http')
+            ? upData.url
+            : photoItem;
+        } catch {
+          return photoItem;
+        }
+      }),
+    );
+
     const proj = authState.projectId || FIREBASE_PROJECT_ID;
     const dbId = authState.databaseId || FIREBASE_DATABASE_ID;
     const docPrefix = `projects/${proj}/databases/${dbId}/documents`;
@@ -1047,10 +1092,10 @@ async function handlePublish(e) {
               oldPrice: { doubleValue: oldPrice },
               emoji: { stringValue: '📦' },
               description: { stringValue: description },
-              photo: { stringValue: orderedPhotos[0] || '' },
+              photo: { stringValue: finalPhotos[0] || '' },
               photos: {
                 arrayValue: {
-                  values: orderedPhotos.slice(0, 10).map((p) => ({ stringValue: p })),
+                  values: finalPhotos.slice(0, 10).map((p) => ({ stringValue: p })),
                 },
               },
               makerWorldUrl: { stringValue: makerWorldUrl },
@@ -1102,8 +1147,15 @@ async function handlePublish(e) {
 
     if (!res.ok) {
       const errJson = await res.json().catch(() => ({}));
-      const errMsg = errJson?.error?.message || `Erro HTTP ${res.status}`;
-      throw new Error(errMsg);
+      const rawMsg = String(errJson?.error?.message || `Erro HTTP ${res.status}`);
+      const isQuota =
+        res.status === 429 ||
+        /quota limit exceeded|resource_exhausted/i.test(rawMsg);
+      throw new Error(
+        isQuota
+          ? 'Limite diário gratuito de leituras do Firebase atingido. Aguarde a virada do dia (ou ative o plano Blaze no Firebase) e tente novamente.'
+          : rawMsg,
+      );
     }
 
     resetForm();
@@ -1185,15 +1237,14 @@ async function requestSyncFromOpenTabs() {
 
 async function resolveWorkingAppUrl() {
   const candidates = Array.from(
-    new Set([appUrl, DEFAULT_APP_URL, FALLBACK_PRE_URL].filter(Boolean)),
+    new Set([DEFAULT_APP_URL, appUrl].filter((u) => u && !u.includes('.run.app'))),
   );
   for (const candidate of candidates) {
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 3000);
-      const res = await fetch(`${candidate}/api/health`, {
+      const timer = setTimeout(() => controller.abort(), 3500);
+      const res = await fetch(`${candidate}/`, {
         method: 'GET',
-        credentials: 'include',
         signal: controller.signal,
       });
       clearTimeout(timer);
@@ -1212,12 +1263,35 @@ async function init() {
     'appUrl',
     'firebaseAuth',
     'theme',
+    'cachedCategories',
+    'categoriesSyncedAt',
+    'cachedPricingSettings',
   ]);
 
-  if (stored.appUrl && stored.appUrl !== FALLBACK_PRE_URL) {
+  if (Array.isArray(stored.cachedCategories) && stored.cachedCategories.length > 0) {
+    categories = stored.cachedCategories;
+  }
+  if (stored.cachedPricingSettings && typeof stored.cachedPricingSettings === 'object') {
+    pricingSettings = { ...DEFAULT_PRICING, ...stored.cachedPricingSettings };
+  }
+  if (typeof stored.categoriesSyncedAt === 'number') {
+    lastCategoriesSyncAt = stored.categoriesSyncedAt;
+  }
+
+  if (
+    stored.appUrl &&
+    stored.appUrl !== FALLBACK_DEV_URL &&
+    stored.appUrl !== FALLBACK_PRE_URL
+  ) {
     appUrl = stored.appUrl;
-  } else if (stored.firebaseAuth?.appUrl) {
+  } else if (
+    stored.firebaseAuth?.appUrl &&
+    stored.firebaseAuth.appUrl !== FALLBACK_DEV_URL &&
+    stored.firebaseAuth.appUrl !== FALLBACK_PRE_URL
+  ) {
     appUrl = stored.firebaseAuth.appUrl;
+  } else {
+    appUrl = DEFAULT_APP_URL;
   }
 
   if (stored.theme === 'dark') {
@@ -1230,9 +1304,9 @@ async function init() {
   renderCategories();
   renderColors();
   renderPhotos();
-  void syncPublicCategories(true);
+  void syncPublicCategories(false);
   if (authState) {
-    void syncStoreMetadata();
+    void syncStoreMetadata(false);
   } else {
     void requestSyncFromOpenTabs();
   }
@@ -1263,7 +1337,7 @@ async function init() {
     }
   });
   el('btn-refresh-data').addEventListener('click', () => {
-    void syncStoreMetadata();
+    void syncStoreMetadata(true);
   });
   el('btn-disconnect').addEventListener('click', async () => {
     authState = null;
@@ -1306,15 +1380,6 @@ async function init() {
   ['field-grams', 'field-material', 'field-price'].forEach((id) => {
     el(id).addEventListener('input', updateLiveCalc);
     el(id).addEventListener('change', updateLiveCalc);
-  });
-
-  window.addEventListener('focus', () => {
-    void syncPublicCategories();
-  });
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) {
-      void syncPublicCategories();
-    }
   });
 
   el('input-files').addEventListener('change', async (e) => {

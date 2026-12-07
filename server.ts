@@ -1,7 +1,13 @@
+import 'dotenv/config';
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import {
+  isR2Configured,
+  uploadDataUrlToR2,
+  verifyFirebaseAdminBearer,
+} from './lib/r2';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -203,11 +209,59 @@ async function fetchImageAsDataUrl(imageUrl: string): Promise<string | null> {
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '6mb' }));
   app.use('/downloads', express.static(path.resolve(__dirname, 'public/downloads')));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true });
+    res.json({ ok: true, r2Configured: isR2Configured() });
+  });
+
+  app.options('/api/r2-upload', (req, res) => {
+    const origin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
+    if (origin) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+    }
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    res.status(204).end();
+  });
+
+  app.post('/api/r2-upload', async (req, res) => {
+    const origin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
+    if (origin) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+    }
+
+    if (!isR2Configured()) {
+      res.status(501).json({
+        configured: false,
+        error: 'Cloudflare R2 ainda não configurado nas variáveis de ambiente.',
+      });
+      return;
+    }
+
+    const admin = await verifyFirebaseAdminBearer(req.headers.authorization);
+    if (!admin) {
+      res.status(401).json({ error: 'Autenticação de administrador necessária.' });
+      return;
+    }
+
+    const dataUrl = typeof req.body?.dataUrl === 'string' ? req.body.dataUrl : '';
+    if (!dataUrl) {
+      res.status(400).json({ error: 'Imagem não enviada.' });
+      return;
+    }
+
+    try {
+      const uploaded = await uploadDataUrlToR2(dataUrl);
+      res.json({ ok: true, ...uploaded });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Erro ao enviar imagem para o R2.',
+      });
+    }
   });
 
   app.post('/api/makerworld/extract', async (req, res) => {

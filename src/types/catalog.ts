@@ -94,7 +94,7 @@ export const DEFAULT_PRICING_SETTINGS: PricingSettings = {
   petgPerKg: 145,
   cuiabaKwhRate: 1.05,
   printerWatts: 150,
-  machinePerHour: 3,
+  machinePerHour: 1.3,
   errorRatePercent: 10,
   marginPercent: 60,
   packaging: 2,

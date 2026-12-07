@@ -1,6 +1,20 @@
-import { Trash2, X } from 'lucide-react';
-import React, { useEffect, useState } from 'react';
+import { Calculator, Trash2, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { PricingSettings } from '../types/catalog';
+import { formatBRL } from '../utils/pricing';
+
+const MACHINE_CALC_STORAGE_KEY = 'criar-studio-machine-calc';
+
+interface MachineCalcPreset {
+  label: string;
+  hours: string;
+}
+
+const LIFE_PRESETS: MachineCalcPreset[] = [
+  { label: 'Leve · 6.000h', hours: '6000' },
+  { label: 'Moderado · 4.000h', hours: '4000' },
+  { label: 'Intenso · 2.500h', hours: '2500' },
+];
 
 interface AdminPricingViewProps {
   settings: PricingSettings;
@@ -39,6 +53,42 @@ export function AdminPricingView({
     String(settings.marginPercent),
   );
   const [packaging, setPackaging] = useState(String(settings.packaging));
+  const [machinePrice, setMachinePrice] = useState<string>(() => {
+    try {
+      const saved = window.localStorage.getItem(MACHINE_CALC_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed?.machinePrice) return String(parsed.machinePrice);
+      }
+    } catch {
+      // Ignore storage read error
+    }
+    return '3920';
+  });
+  const [lifeHours, setLifeHours] = useState<string>(() => {
+    try {
+      const saved = window.localStorage.getItem(MACHINE_CALC_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed?.lifeHours) return String(parsed.lifeHours);
+      }
+    } catch {
+      // Ignore storage read error
+    }
+    return '4000';
+  });
+  const [maintenancePerHour, setMaintenancePerHour] = useState<string>(() => {
+    try {
+      const saved = window.localStorage.getItem(MACHINE_CALC_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed?.maintenancePerHour) return String(parsed.maintenancePerHour);
+      }
+    } catch {
+      // Ignore storage read error
+    }
+    return '0.32';
+  });
   const [status, setStatus] = useState('');
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
@@ -59,6 +109,42 @@ export function AdminPricingView({
     return Number.isFinite(n) && n >= 0 ? n : fallback;
   };
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        MACHINE_CALC_STORAGE_KEY,
+        JSON.stringify({ machinePrice, lifeHours, maintenancePerHour }),
+      );
+    } catch {
+      // Ignore storage write error
+    }
+  }, [machinePrice, lifeHours, maintenancePerHour]);
+
+  const machineCalc = useMemo(() => {
+    const priceVal = parseNum(machinePrice, 0);
+    const hoursVal = Math.max(1, parseNum(lifeHours, 4000));
+    const maintVal = parseNum(maintenancePerHour, 0);
+    const depreciationPerHour = priceVal / hoursVal;
+    const totalPerHour = depreciationPerHour + maintVal;
+    return {
+      depreciationPerHour: Math.round(depreciationPerHour * 100) / 100,
+      maintenancePerHour: Math.round(maintVal * 100) / 100,
+      totalPerHour: Math.round(totalPerHour * 100) / 100,
+    };
+  }, [machinePrice, lifeHours, maintenancePerHour]);
+
+  const syncMachineWearFromCalc = (
+    nextPrice: string,
+    nextLife: string,
+    nextMaint: string,
+  ) => {
+    const p = parseNum(nextPrice, 0);
+    const h = Math.max(1, parseNum(nextLife, 4000));
+    const m = parseNum(nextMaint, 0);
+    const total = Math.round((p / h + m) * 100) / 100;
+    setMachinePerHour(total.toFixed(2));
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsBusy(true);
@@ -69,7 +155,7 @@ export function AdminPricingView({
         petgPerKg: parseNum(petgPerKg, 145),
         cuiabaKwhRate: parseNum(cuiabaKwhRate, 1.05),
         printerWatts: parseNum(printerWatts, 150),
-        machinePerHour: parseNum(machinePerHour, 3),
+        machinePerHour: parseNum(machinePerHour, 1.3),
         errorRatePercent: parseNum(errorRatePercent, 10),
         marginPercent: parseNum(marginPercent, 60),
         packaging: parseNum(packaging, 2),
@@ -272,6 +358,132 @@ export function AdminPricingView({
               onChange={(e) => setPackaging(e.target.value)}
               className={inputClass}
             />
+          </div>
+        </div>
+
+        {/* Calculadora de desgaste pelo valor da máquina */}
+        <div className="p-4 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 space-y-3">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2 text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+              <Calculator className="w-4 h-4 text-zinc-500" />
+              <span>Ajustar desgaste pelo valor da máquina</span>
+            </div>
+            {Math.abs(parseNum(machinePerHour, 0) - machineCalc.totalPerHour) >= 0.01 && (
+              <button
+                type="button"
+                onClick={() =>
+                  setMachinePerHour(machineCalc.totalPerHour.toFixed(2))
+                }
+                className="min-h-[30px] px-2.5 py-1 rounded-lg bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-[11px] font-semibold hover:opacity-90 transition-opacity"
+              >
+                Aplicar {formatBRL(machineCalc.totalPerHour)}/h
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="space-y-1">
+              <label
+                htmlFor="calc-machine-price"
+                className="block text-[11px] font-medium text-zinc-500 dark:text-zinc-400"
+              >
+                Valor da máquina (R$)
+              </label>
+              <input
+                id="calc-machine-price"
+                type="number"
+                step="10"
+                min="0"
+                value={machinePrice}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setMachinePrice(val);
+                  syncMachineWearFromCalc(val, lifeHours, maintenancePerHour);
+                }}
+                className="w-full min-h-[40px] px-3 py-1.5 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs font-mono-num text-zinc-900 dark:text-zinc-50 focus:outline-none focus:border-zinc-900 dark:focus:border-zinc-100"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label
+                htmlFor="calc-life-hours"
+                className="block text-[11px] font-medium text-zinc-500 dark:text-zinc-400"
+              >
+                Vida útil estimada (horas)
+              </label>
+              <input
+                id="calc-life-hours"
+                type="number"
+                step="100"
+                min="100"
+                value={lifeHours}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setLifeHours(val);
+                  syncMachineWearFromCalc(machinePrice, val, maintenancePerHour);
+                }}
+                className="w-full min-h-[40px] px-3 py-1.5 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs font-mono-num text-zinc-900 dark:text-zinc-50 focus:outline-none focus:border-zinc-900 dark:focus:border-zinc-100"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label
+                htmlFor="calc-maintenance"
+                className="block text-[11px] font-medium text-zinc-500 dark:text-zinc-400"
+              >
+                Reserva manutenção (R$/h)
+              </label>
+              <input
+                id="calc-maintenance"
+                type="number"
+                step="0.01"
+                min="0"
+                value={maintenancePerHour}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setMaintenancePerHour(val);
+                  syncMachineWearFromCalc(machinePrice, lifeHours, val);
+                }}
+                className="w-full min-h-[40px] px-3 py-1.5 rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs font-mono-num text-zinc-900 dark:text-zinc-50 focus:outline-none focus:border-zinc-900 dark:focus:border-zinc-100"
+              />
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 flex-wrap pt-1">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {LIFE_PRESETS.map((preset) => {
+                const active = lifeHours === preset.hours;
+                return (
+                  <button
+                    key={preset.hours}
+                    type="button"
+                    onClick={() => {
+                      setLifeHours(preset.hours);
+                      syncMachineWearFromCalc(
+                        machinePrice,
+                        preset.hours,
+                        maintenancePerHour,
+                      );
+                    }}
+                    className={`min-h-[28px] px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors ${
+                      active
+                        ? 'bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-900 dark:border-zinc-100'
+                        : 'bg-white dark:bg-zinc-900 text-zinc-600 dark:text-zinc-300 border-zinc-200 dark:border-zinc-800 hover:border-zinc-400 dark:hover:border-zinc-600'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <p className="text-[11px] font-mono-num text-zinc-600 dark:text-zinc-300">
+              Depreciação: {formatBRL(machineCalc.depreciationPerHour)}/h ·
+              Manutenção: {formatBRL(machineCalc.maintenancePerHour)}/h ·{' '}
+              <strong className="text-zinc-900 dark:text-zinc-50">
+                Total: {formatBRL(machineCalc.totalPerHour)}/h
+              </strong>
+            </p>
           </div>
         </div>
 

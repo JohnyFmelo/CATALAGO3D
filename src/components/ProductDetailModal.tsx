@@ -165,56 +165,58 @@ export function ProductDetailModal({
       onClick={onClose}
     >
       <div
-        className="w-full sm:max-w-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-t-3xl sm:rounded-2xl overflow-hidden shadow-2xl max-h-[92vh] flex flex-col"
+        className="relative w-full sm:max-w-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-t-3xl sm:rounded-2xl overflow-hidden shadow-2xl max-h-[92vh] flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="sm:hidden pt-3 pb-1 flex justify-center shrink-0">
           <div className="w-10 h-1 rounded-full bg-zinc-300 dark:bg-zinc-700" />
         </div>
 
-        <div className="relative w-full aspect-[4/3] shrink-0">
-          <ProductVisual
-            photo={currentPhoto}
-            emoji={product.emoji}
-            name={product.name}
-            size="detail"
-            className="w-full h-full"
-          />
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Fechar"
-            className="absolute top-3 right-3 min-w-[44px] min-h-[44px] rounded-full bg-white/92 dark:bg-zinc-900/92 text-zinc-900 dark:text-zinc-50 border border-zinc-200 dark:border-zinc-700 flex items-center justify-center hover:bg-white dark:hover:bg-zinc-800 transition-colors shadow-xs"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Fechar"
+          className="absolute top-4 right-3 z-20 min-w-[44px] min-h-[44px] rounded-full bg-white/92 dark:bg-zinc-900/92 text-zinc-900 dark:text-zinc-50 border border-zinc-200 dark:border-zinc-700 flex items-center justify-center hover:bg-white dark:hover:bg-zinc-800 transition-colors shadow-xs"
+        >
+          <X className="w-5 h-5" />
+        </button>
 
-        {gallery.length > 1 && (
-          <div className="px-5 pt-3 flex items-center gap-2 overflow-x-auto no-scrollbar shrink-0">
-            {gallery.map((src, idx) => (
-              <button
-                key={`${idx}-${src.slice(0, 24)}`}
-                type="button"
-                onClick={() => setActivePhotoIndex(idx)}
-                className={`w-14 h-11 rounded-lg overflow-hidden border-2 shrink-0 transition-colors ${
-                  idx === activePhotoIndex
-                    ? 'border-zinc-900 dark:border-zinc-100'
-                    : 'border-transparent opacity-65 hover:opacity-100'
-                }`}
-              >
-                <img
-                  src={src}
-                  alt={`${product.name} ${idx + 1}`}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
-              </button>
-            ))}
+        <div className="flex-1 min-h-0 overflow-y-auto">
+          <div className="relative w-full h-56 sm:h-64 bg-zinc-100 dark:bg-zinc-800">
+            <ProductVisual
+              photo={currentPhoto}
+              emoji={product.emoji}
+              name={product.name}
+              size="detail"
+              className="w-full h-full"
+            />
           </div>
-        )}
 
-        <div className="p-5 sm:p-6 overflow-y-auto space-y-4">
+          {gallery.length > 1 && (
+            <div className="px-5 pt-3 flex items-center gap-2 overflow-x-auto no-scrollbar">
+              {gallery.map((src, idx) => (
+                <button
+                  key={`${idx}-${src.slice(0, 24)}`}
+                  type="button"
+                  onClick={() => setActivePhotoIndex(idx)}
+                  className={`w-14 h-11 rounded-lg overflow-hidden border-2 shrink-0 transition-colors ${
+                    idx === activePhotoIndex
+                      ? 'border-zinc-900 dark:border-zinc-100'
+                      : 'border-transparent opacity-65 hover:opacity-100'
+                  }`}
+                >
+                  <img
+                    src={src}
+                    alt={`${product.name} ${idx + 1}`}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className="p-5 sm:p-6 space-y-4">
           <div className="space-y-1.5">
             <p className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
               {getCategoryLabel(product.section, categories)} · {product.material || 'PLA'}
@@ -340,6 +342,7 @@ export function ProductDetailModal({
               {product.description}
             </p>
           )}
+          </div>
         </div>
 
         <div className="px-5 pt-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:p-5 border-t border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 shrink-0">

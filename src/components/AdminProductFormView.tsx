@@ -21,6 +21,7 @@ import {
   getCategoryLabel,
 } from '../types/catalog';
 import { resizeDataUrl, resizeImageFile } from '../utils/imageResize';
+import { uploadPhotoToR2IfConfigured } from '../utils/r2Upload';
 import {
   calculateProductProfitability,
   calculateSuggestedOldPrice,
@@ -407,8 +408,12 @@ export function AdminProductFormView({
         : photos;
 
     setIsSaving(true);
-    setSaveStatus('Salvando...');
+    setSaveStatus('Enviando fotos...');
     try {
+      const uploadedPhotos = await Promise.all(
+        orderedPhotos.slice(0, 10).map((item) => uploadPhotoToR2IfConfigured(item)),
+      );
+      setSaveStatus('Salvando...');
       await onSave({
         id: editingProduct?.id,
         name: trimmedName.slice(0, 120),
@@ -418,8 +423,8 @@ export function AdminProductFormView({
         oldPrice: oldPrice > 0 ? Math.round(oldPrice * 100) / 100 : 0,
         emoji: (emoji.trim() || '📦').slice(0, 16),
         description: description.trim().slice(0, 1200),
-        photo: orderedPhotos[0] || '',
-        photos: orderedPhotos.slice(0, 10),
+        photo: uploadedPhotos[0] || '',
+        photos: uploadedPhotos,
         makerWorldUrl: makerWorldUrl.trim().slice(0, 500),
         hours: Math.min(1000, hours),
         grams: Math.min(50000, grams),
