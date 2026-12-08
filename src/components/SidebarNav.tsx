@@ -85,7 +85,7 @@ export function SidebarNav({
   }, [drawerOpen]);
 
   const fixedItems: { id: NavSection; label: string; count?: number }[] = [
-    { id: 'Destaques', label: 'Destaques' },
+    { id: 'Destaques', label: 'Todos' },
     { id: 'Ofertas', label: 'Ofertas', count: offerCount },
   ];
 
@@ -100,6 +100,11 @@ export function SidebarNav({
     icon: cat.icon,
     count: sectionCounts[cat.id] || 0,
   }));
+
+  // Clientes não veem seções sem produtos; o dono vê todas para poder gerenciar.
+  const visibleCategoryItems = isOwner
+    ? categoryItems
+    : categoryItems.filter((item) => item.count > 0);
 
   const handleNavClick = (section: NavSection) => {
     onSelectSection(section);
@@ -176,7 +181,7 @@ export function SidebarNav({
         })}
 
         <div className="pt-2 mt-2 border-t border-zinc-200/80 dark:border-zinc-800/80 space-y-1">
-          {categoryItems.map((item) => {
+          {visibleCategoryItems.map((item) => {
             const active = !isManagingCategories && activeSection === item.id;
             return (
               <button
@@ -488,7 +493,7 @@ export function SidebarNav({
             );
           })}
 
-          {categoryItems.map((item) => {
+          {visibleCategoryItems.map((item) => {
             const active = !isManagingCategories && activeSection === item.id;
             return (
               <button

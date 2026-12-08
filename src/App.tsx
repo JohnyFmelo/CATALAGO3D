@@ -61,6 +61,7 @@ import {
 import { normalizeProductColors } from './utils/productColors';
 import {
   fetchCloudflareSnapshot,
+  fetchProductPhotos,
   postCloudflareDb,
 } from './utils/cloudflareClient';
 import {
@@ -185,6 +186,16 @@ function mapProductDocs(
   });
   items.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
   return items;
+}
+
+function getProductCreatedAtMs(product: Product): number {
+  const value = product.createdAt as
+    | number
+    | { toMillis?: () => number }
+    | undefined;
+  if (typeof value === 'number') return value;
+  if (value && typeof value.toMillis === 'function') return value.toMillis();
+  return 0;
 }
 
 function mapOrderDocs(
@@ -733,9 +744,10 @@ export default function App() {
     }
 
     if (activeSection === 'Destaques') {
-      return [...products]
-        .sort((a, b) => b.clicks - a.clicks || b.searches - a.searches)
-        .slice(0, 8);
+      // "Todos": lançamentos mais recentes no topo.
+      return [...products].sort(
+        (a, b) => getProductCreatedAtMs(b) - getProductCreatedAtMs(a),
+      );
     }
 
     if (activeSection === 'Ofertas') {
@@ -774,6 +786,29 @@ export default function App() {
     });
     setSelectedProduct(product);
   };
+
+  const photosFetchedRef = useRef<Set<string>>(new Set());
+
+  // A galeria pesada não vem no catálogo; é buscada só quando o cliente abre o detalhe.
+  useEffect(() => {
+    const id = selectedProduct?.id;
+    if (!id) return;
+    if ((selectedProduct?.photos?.length ?? 0) > 1) return;
+    if (photosFetchedRef.current.has(id)) return;
+    photosFetchedRef.current.add(id);
+    let cancelled = false;
+    fetchProductPhotos(id)
+      .then((photos) => {
+        if (cancelled || photos.length === 0) return;
+        setSelectedProduct((prev) =>
+          prev && prev.id === id ? { ...prev, photos } : prev,
+        );
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedProduct]);
 
   const handleSelectSection = (section: NavSection) => {
     setActiveSection(section);
@@ -1046,7 +1081,7 @@ export default function App() {
   const mainTitle = isSearching
     ? `Resultados para “${searchQuery.trim()}”`
     : activeSection === 'Destaques'
-      ? 'Destaques'
+      ? 'Todos'
       : activeSection === 'Ofertas'
         ? 'Ofertas'
         : activeSection === 'MeusPedidos'
@@ -1057,9 +1092,6 @@ export default function App() {
 
   const isOfertasEmptyContext =
     !isSearching && activeSection === 'Ofertas';
-
-  const showRank =
-    !isSearching && activeSection === 'Destaques';
 
   if (isExtAuthMode) {
     return (
@@ -1250,12 +1282,11 @@ export default function App() {
                 </div>
               ) : (
                 <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3.5 sm:gap-5">
-                  {displayedProducts.map((product, index) => (
+                  {displayedProducts.map((product) => (
                     <ProductCard
                       key={product.id}
                       product={product}
                       sectionLabel={getCategoryLabel(product.section, categories)}
-                      rank={showRank ? index + 1 : undefined}
                       onSelect={handleSelectProduct}
                     />
                   ))}

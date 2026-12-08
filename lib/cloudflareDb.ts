@@ -228,7 +228,13 @@ function sortCategories(items: DbCategory[]): DbCategory[] {
 }
 
 function sortProducts(items: DbProduct[]): DbProduct[] {
-  return [...items].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+  // Lançamentos recentes primeiro; empate mantém ordem alfabética (sort estável).
+  return [...items].sort((a, b) => {
+    const ta = a.createdAt || 0;
+    const tb = b.createdAt || 0;
+    if (tb !== ta) return tb - ta;
+    return a.name.localeCompare(b.name, 'pt-BR');
+  });
 }
 
 function sortOrders(items: DbOrder[]): DbOrder[] {
@@ -541,7 +547,15 @@ function parseD1OrderRow(row: Record<string, unknown>): DbOrder {
 // Public & Authenticated Data Operations
 // ==========================================
 
-export async function getPublicCatalogData(): Promise<{
+// Colunas leves: tudo do produto EXCETO photos_json (a galeria pesa ~75% do payload).
+const PRODUCT_LIST_COLUMNS =
+  'id, name, section, material, price, old_price, emoji, description, photo, ' +
+  'maker_world_url, hours, grams, clicks, searches, manual_price, colors_json, ' +
+  'owner_id, contact_key, created_at, updated_at';
+
+export async function getPublicCatalogData(
+  options: { includePhotos?: boolean } = {},
+): Promise<{
   backend: 'd1' | 'r2';
   categories: DbCategory[];
   products: DbProduct[];
@@ -549,9 +563,10 @@ export async function getPublicCatalogData(): Promise<{
 }> {
   const backend = getActiveDbBackend();
   if (backend === 'd1') {
+    const productColumns = options.includePhotos ? '*' : PRODUCT_LIST_COLUMNS;
     const [catRows, prodRows, metaRows] = await Promise.all([
       d1Query<Record<string, unknown>>(`SELECT id, label, sort_order, icon FROM categories`),
-      d1Query<Record<string, unknown>>(`SELECT * FROM products`),
+      d1Query<Record<string, unknown>>(`SELECT ${productColumns} FROM products`),
       d1Query<{ key: string; value_json: string }>(
         `SELECT key, value_json FROM settings WHERE key IN ('firestore_legacy_merged', 'pricing_customized')`,
       ),
@@ -584,6 +599,39 @@ export async function getPublicCatalogData(): Promise<{
   };
 }
 
+// Busca só a galeria de um produto (usada quando o cliente abre o detalhe).
+// Evita carregar todas as fotos de todos os produtos no catálogo.
+export async function getProductPhotosFromDb(
+  productId: string,
+): Promise<string[] | null> {
+  const id = sanitizeSafeId(productId);
+  if (!id) return null;
+  const backend = getActiveDbBackend();
+
+  if (backend === 'd1') {
+    const rows = await d1Query<{ photo?: string; photos_json?: string }>(
+      `SELECT photo, photos_json FROM products WHERE id = ? LIMIT 1`,
+      [id],
+    );
+    if (rows.length === 0) return null;
+    let extra: string[] = [];
+    try {
+      const parsed = JSON.parse(String(rows[0].photos_json || '[]'));
+      if (Array.isArray(parsed)) {
+        extra = parsed.map((p) => String(p || '').trim()).filter(Boolean);
+      }
+    } catch {
+      extra = [];
+    }
+    return normalizePhotos(String(rows[0].photo || ''), extra).photos;
+  }
+
+  const state = await readR2State();
+  const found = state.products.find((p) => p.id === id);
+  if (!found) return null;
+  return normalizePhotos(found.photo, found.photos).photos;
+}
+
 export async function getUserSnapshotData(user: {
   uid: string;
   email: string;
@@ -597,7 +645,9 @@ export async function getUserSnapshotData(user: {
   pricing?: DbPricingSettings;
   meta: DbMeta;
 }> {
-  const pub = await getPublicCatalogData();
+  // Admin recebe a galeria completa (precisa para editar sem perder fotos);
+  // demais usuários recebem só a capa e buscam o resto sob demanda.
+  const pub = await getPublicCatalogData({ includePhotos: user.isAdmin });
 
   if (pub.backend === 'd1') {
     const orderRows = user.isAdmin
@@ -938,7 +988,7 @@ export async function createCategoryInDb(
   const label = String(labelRaw || '').trim().slice(0, 60);
   if (!label) throw new Error('Digite o nome da nova seção.');
   if (RESERVED_SECTION_NAMES.has(normalizeSectionName(label))) {
-    throw new Error('Destaques e Ofertas são automáticos e fixos no menu.');
+    throw new Error('Todos e Ofertas são automáticos e fixos no menu.');
   }
   const icon = String(iconRaw || '').trim().slice(0, 40);
   const id = sanitizeIdSlug(label);
@@ -971,7 +1021,7 @@ export async function updateCategoryInDb(
   const label = String(labelRaw || '').trim().slice(0, 60);
   if (!id || !label) throw new Error('O nome da seção não pode ficar vazio.');
   if (RESERVED_SECTION_NAMES.has(normalizeSectionName(label))) {
-    throw new Error('Destaques e Ofertas são automáticos e fixos no menu.');
+    throw new Error('Todos e Ofertas são automáticos e fixos no menu.');
   }
   const icon = String(iconRaw || '').trim().slice(0, 40);
   const current = await ensureMaterializedCategories();

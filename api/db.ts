@@ -6,6 +6,7 @@ import {
   deleteCategoryInDb,
   deleteProductInDb,
   getActiveDbBackend,
+  getProductPhotosFromDb,
   getPublicCatalogData,
   getUserSnapshotData,
   isCloudflareDbConfigured,
@@ -90,17 +91,39 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
   try {
     if (req.method === 'GET') {
+      const url = new URL(req.url || '/', 'http://localhost');
+
+      // Galeria de um único produto, buscada sob demanda ao abrir o detalhe.
+      const photosFor = url.searchParams.get('productPhotos');
+      if (photosFor) {
+        const photos = await getProductPhotosFromDb(photosFor);
+        if (photos === null) {
+          sendJson(res, 404, { error: 'Produto não encontrado.' });
+          return;
+        }
+        sendJson(res, 200, { ok: true, photos });
+        return;
+      }
+
       const authHeader = req.headers.authorization;
       if (authHeader && authHeader.startsWith('Bearer ')) {
         const user = await verifyFirebaseUserBearer(authHeader);
         if (user) {
           const snapshot = await getUserSnapshotData(user);
-          sendJson(res, 200, { ok: true, ...snapshot });
+          // Para não-admin, omite a galeria do catálogo (busca sob demanda).
+          const products = user.isAdmin
+            ? snapshot.products
+            : snapshot.products.map((p) => ({ ...p, photos: [] }));
+          sendJson(res, 200, { ok: true, ...snapshot, products });
           return;
         }
       }
       const catalog = await getPublicCatalogData();
-      sendJson(res, 200, { ok: true, ...catalog });
+      sendJson(res, 200, {
+        ok: true,
+        ...catalog,
+        products: catalog.products.map((p) => ({ ...p, photos: [] })),
+      });
       return;
     }
 
