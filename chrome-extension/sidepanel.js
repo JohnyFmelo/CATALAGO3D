@@ -726,12 +726,18 @@ async function extractFromActiveTab() {
         fallbackSummary = (tmp.textContent || '').replace(/\s+/g, ' ').trim();
       }
 
-      if (typeof design.coverUrl === 'string') pushImg(design.coverUrl);
-      if (typeof design.cover === 'string') pushImg(design.cover);
-      const pics =
-        design?.designExtension?.design_pictures || design?.pictures || [];
-      if (Array.isArray(pics)) {
-        for (const pic of pics) pushImg(pic?.url);
+      // Only use JSON images as a fallback for non-MakerWorld pages.
+      // The on-page carousel is the authoritative source on MakerWorld because
+      // some designs expose renders / profile thumbnails through JSON fields
+      // that are NOT the gallery the user sees.
+      if (!isMakerWorld) {
+        if (typeof design.coverUrl === 'string') pushImg(design.coverUrl);
+        if (typeof design.cover === 'string') pushImg(design.cover);
+        const pics =
+          design?.designExtension?.design_pictures || design?.pictures || [];
+        if (Array.isArray(pics)) {
+          for (const pic of pics) pushImg(pic?.url);
+        }
       }
 
       const instances = design.instances || pageProps?.instances || [];
@@ -888,7 +894,8 @@ async function extractFromActiveTab() {
   }
 
   // MakerWorld also renders profile photos and review images outside the design gallery.
-  if (isMakerWorld && result.images.length < 2) {
+  // The on-page carousel is authoritative: always read it to match the visible gallery.
+  if (isMakerWorld) {
     const gallerySwipers = Array.from(document.querySelectorAll('.swiper')).filter((swiper) => {
       const rect = swiper.getBoundingClientRect();
       return (
