@@ -1,9 +1,18 @@
 import { auth } from '../lib/firebase';
 
+let r2DisabledForSession = false;
+
+export function isR2DisabledForSession(): boolean {
+  return r2DisabledForSession;
+}
+
 export async function uploadPhotoToR2IfConfigured(
   photoOrDataUrl: string,
 ): Promise<string> {
   if (!photoOrDataUrl || !photoOrDataUrl.startsWith('data:image/')) {
+    return photoOrDataUrl;
+  }
+  if (r2DisabledForSession) {
     return photoOrDataUrl;
   }
 
@@ -22,6 +31,11 @@ export async function uploadPhotoToR2IfConfigured(
       },
       body: JSON.stringify({ dataUrl: photoOrDataUrl }),
     });
+
+    if (res.status === 501) {
+      r2DisabledForSession = true;
+      return photoOrDataUrl;
+    }
 
     if (!res.ok) {
       return photoOrDataUrl;

@@ -196,7 +196,16 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
           orders: Array.isArray(body.orders) ? body.orders : [],
           pricing: body.pricing,
           pricingCustomized: Boolean(body.pricingCustomized),
+          markFirestoreMerged: body.markFirestoreMerged !== false,
         });
+        if (body.skipSnapshot === true) {
+          sendJson(res, 200, {
+            ok: true,
+            backend: getActiveDbBackend(),
+            ...merged,
+          });
+          return;
+        }
         const snapshot = await getUserSnapshotData({
           uid: admin.uid,
           email: admin.email,
