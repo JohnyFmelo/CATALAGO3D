@@ -24,7 +24,7 @@ export default defineConfig(() => {
           name: 'Criar Studio 3D',
           short_name: 'Criar 3D',
           description:
-            'Catálogo de itens impressos em 3D com pedidos diretos via WhatsApp.',
+            'Catálogo atualizado todos os dias com pedidos diretos via WhatsApp.',
           theme_color: '#ffffff',
           background_color: '#ffffff',
           display: 'standalone',
