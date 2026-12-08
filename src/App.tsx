@@ -1252,10 +1252,26 @@ export default function App() {
 
               {/* Product Grid or Empty State */}
               {!productsLoaded ? (
-                <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-8 sm:p-12 text-center">
-                  <p className="text-sm text-zinc-500 dark:text-zinc-400">
-                    Carregando catálogo...
-                  </p>
+                <div className="space-y-5">
+                  <div className="flex items-center justify-center gap-2 text-sm font-medium text-zinc-500 dark:text-zinc-400">
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                    <span>Carregando catálogo...</span>
+                  </div>
+                  <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3.5 sm:gap-5">
+                    {Array.from({ length: 8 }).map((_, index) => (
+                      <div
+                        key={index}
+                        className="animate-pulse bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl overflow-hidden"
+                      >
+                        <div className="w-full aspect-[4/3] bg-zinc-100 dark:bg-zinc-800" />
+                        <div className="p-4 space-y-2.5">
+                          <div className="h-3 w-1/3 rounded-full bg-zinc-100 dark:bg-zinc-800" />
+                          <div className="h-4 w-4/5 rounded-full bg-zinc-100 dark:bg-zinc-800" />
+                          <div className="h-5 w-1/2 rounded-full bg-zinc-100 dark:bg-zinc-800" />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               ) : catalogLoadError && displayedProducts.length === 0 ? (
                 <div className="bg-white dark:bg-zinc-900 border border-amber-200 dark:border-amber-900/60 rounded-2xl p-8 sm:p-10 text-center space-y-4">
