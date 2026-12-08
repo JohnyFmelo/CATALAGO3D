@@ -3,7 +3,7 @@ import {
   isR2Configured,
   uploadDataUrlToR2,
   verifyFirebaseAdminBearer,
-} from '../lib/r2';
+} from '../lib/r2.js';
 
 interface ApiRequest extends IncomingMessage {
   body?: unknown;

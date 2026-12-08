@@ -16,11 +16,11 @@ import {
   saveUserProfileInDb,
   updateCategoryInDb,
   updateOrderStatusInDb,
-} from '../lib/cloudflareDb';
+} from '../lib/cloudflareDb.js';
 import {
   verifyFirebaseAdminBearer,
   verifyFirebaseUserBearer,
-} from '../lib/r2';
+} from '../lib/r2.js';
 
 interface ApiRequest extends IncomingMessage {
   body?: unknown;

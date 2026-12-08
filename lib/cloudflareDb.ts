@@ -3,7 +3,7 @@ import {
   getR2JsonObject,
   isR2Configured,
   putR2JsonObject,
-} from './r2';
+} from './r2.js';
 
 export type FilamentMaterial = 'PLA' | 'PETG';
 export type OrderStatus =
