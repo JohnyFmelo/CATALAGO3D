@@ -63,7 +63,10 @@ import {
   fetchCloudflareSnapshot,
   postCloudflareDb,
 } from './utils/cloudflareClient';
-import { uploadPhotoToR2IfConfigured } from './utils/r2Upload';
+import {
+  isR2DisabledForSession,
+  uploadPhotoToR2IfConfigured,
+} from './utils/r2Upload';
 
 const LEGACY_SAMPLE_IDS = new Set([
   'natal-arvore-low-poly',
@@ -440,26 +443,37 @@ export default function App() {
       }
 
       try {
-        const [catSnap, prodSnap, orderSnap, pricingSnap] = await Promise.all([
+        const [catSnap, prodSnap] = await Promise.all([
           getDocs(query(collection(db, 'categories'), limit(100))),
           getDocs(query(collection(db, 'products'), limit(150))),
-          getDocs(query(collection(db, 'orders'), limit(100))),
-          getDoc(doc(db, 'settings', 'pricing')),
+        ]);
+        const [orderSnap, pricingSnap] = await Promise.all([
+          getDocs(query(collection(db, 'orders'), limit(100))).catch(() => null),
+          getDoc(doc(db, 'settings', 'pricing')).catch(() => null),
         ]);
 
         const legacyCategories = mapCategoryDocs(catSnap.docs);
+        const existingIds = new Set(firestoreProducts.map((p) => p.id));
         const rawProducts = mapProductDocs(prodSnap.docs).filter(
-          (p) => !LEGACY_SAMPLE_IDS.has(p.id),
+          (p) => !LEGACY_SAMPLE_IDS.has(p.id) && !existingIds.has(p.id),
         );
-        const legacyOrders = mapOrderDocs(orderSnap.docs);
-        const legacyPricing = pricingSnap.exists()
-          ? parsePricingDoc(pricingSnap.data())
-          : undefined;
+        const legacyOrders = (orderSnap ? mapOrderDocs(orderSnap.docs) : []).map((o) => ({
+          ...o,
+          productPhoto: o.productPhoto.startsWith('data:')
+            ? ''
+            : o.productPhoto.slice(0, 500),
+        }));
+        const legacyPricing =
+          pricingSnap && pricingSnap.exists()
+            ? parsePricingDoc(pricingSnap.data())
+            : undefined;
 
-        // Upload any old Base64 photos to Cloudflare R2 before storing in D1/R2 DB
+        // Upload any old Base64 photos to Cloudflare R2 (bounded concurrency, stops if R2 returns 501)
         const uploadedUrlCache = new Map<string, string>();
         const uploadDedup = async (src: string): Promise<string> => {
-          if (!src || !src.startsWith('data:image/')) return src;
+          if (!src || !src.startsWith('data:image/') || isR2DisabledForSession()) {
+            return src;
+          }
           const cached = uploadedUrlCache.get(src);
           if (cached) return cached;
           const uploaded = await uploadPhotoToR2IfConfigured(src);
@@ -467,19 +481,28 @@ export default function App() {
           return uploaded;
         };
 
-        const existingIds = new Set(firestoreProducts.map((p) => p.id));
         const migratedProducts: Product[] = [];
-        for (const prod of rawProducts) {
-          if (existingIds.has(prod.id)) {
+        for (let idx = 0; idx < rawProducts.length; idx += 1) {
+          const prod = rawProducts[idx];
+          if (isR2DisabledForSession()) {
             migratedProducts.push(prod);
             continue;
           }
+          setLegacySyncMessage(
+            `Preparando fotos do Firestore (${idx + 1}/${rawProducts.length})...`,
+          );
+          const candidatePhotos = prod.photos.slice(0, 10);
           const nextPhotos: string[] = [];
-          for (const ph of prod.photos.slice(0, 10)) {
-            const url = await uploadDedup(ph);
-            if (url && !nextPhotos.includes(url)) nextPhotos.push(url);
+          for (let j = 0; j < candidatePhotos.length; j += 4) {
+            const chunk = candidatePhotos.slice(j, j + 4);
+            const urls = await Promise.all(chunk.map((ph) => uploadDedup(ph)));
+            for (const url of urls) {
+              if (url && !nextPhotos.includes(url)) nextPhotos.push(url);
+            }
           }
-          const nextCover = prod.photo ? await uploadDedup(prod.photo) : nextPhotos[0] || '';
+          const nextCover = prod.photo
+            ? await uploadDedup(prod.photo)
+            : nextPhotos[0] || '';
           migratedProducts.push({
             ...prod,
             photo: nextCover || nextPhotos[0] || '',
@@ -487,30 +510,91 @@ export default function App() {
           });
         }
 
-        const res = await postCloudflareDb<{
+        // Split migratedProducts into byte-safe and count-safe batches (<800 KB and <=4 items)
+        const productBatches: Product[][] = [];
+        let currentBatch: Product[] = [];
+        let currentBytes = 0;
+        for (const prod of migratedProducts) {
+          const prodBytes = JSON.stringify(prod).length;
+          if (
+            currentBatch.length >= 4 ||
+            (currentBatch.length > 0 && currentBytes + prodBytes > 800_000)
+          ) {
+            productBatches.push(currentBatch);
+            currentBatch = [];
+            currentBytes = 0;
+          }
+          currentBatch.push(prod);
+          currentBytes += prodBytes;
+        }
+        if (currentBatch.length > 0) {
+          productBatches.push(currentBatch);
+        }
+        if (productBatches.length === 0) {
+          productBatches.push([]);
+        }
+
+        type MergeBatchResponse = {
           mergedProducts: number;
           mergedCategories: number;
           mergedOrders: number;
-          categories: CategoryItem[];
-          products: Product[];
+          categories?: CategoryItem[];
+          products?: Product[];
           orders?: CustomerOrder[];
           pricing?: PricingSettings;
-        }>('merge-legacy', {
-          categories: legacyCategories,
-          products: migratedProducts,
-          orders: legacyOrders,
-          pricing: legacyPricing,
-          pricingCustomized: pricingSnap.exists(),
-        });
+        };
 
-        setFirestoreCategories(res.categories || []);
-        setFirestoreProducts(res.products || []);
-        if (Array.isArray(res.orders)) setOrders(res.orders);
-        if (res.pricing) setPricingSettings(res.pricing);
+        let totalMergedProducts = 0;
+        let totalMergedCategories = 0;
+        let sentCount = 0;
+        let finalRes: MergeBatchResponse | null = null;
+
+        try {
+          for (let bIdx = 0; bIdx < productBatches.length; bIdx += 1) {
+            const batch = productBatches[bIdx];
+            const isFirst = bIdx === 0;
+            const isLast = bIdx === productBatches.length - 1;
+            sentCount += batch.length;
+
+            if (migratedProducts.length > 0) {
+              setLegacySyncMessage(
+                `Importando do Firestore (${sentCount}/${migratedProducts.length} produtos)...`,
+              );
+            }
+
+            const batchRes = await postCloudflareDb<MergeBatchResponse>('merge-legacy', {
+              categories: isFirst ? legacyCategories : [],
+              products: batch,
+              orders: isFirst ? legacyOrders : [],
+              ...(isFirst
+                ? {
+                    pricing: legacyPricing,
+                    pricingCustomized: Boolean(pricingSnap?.exists()),
+                  }
+                : {}),
+              markFirestoreMerged: isLast,
+              skipSnapshot: !isLast,
+            });
+
+            totalMergedProducts += batchRes.mergedProducts || 0;
+            totalMergedCategories += batchRes.mergedCategories || 0;
+            if (isLast) {
+              finalRes = batchRes;
+            }
+          }
+        } catch (batchErr) {
+          void loadCloudflareCatalog();
+          throw batchErr;
+        }
+
+        if (finalRes?.categories) setFirestoreCategories(finalRes.categories);
+        if (finalRes?.products) setFirestoreProducts(finalRes.products);
+        if (Array.isArray(finalRes?.orders)) setOrders(finalRes.orders);
+        if (finalRes?.pricing) setPricingSettings(finalRes.pricing);
         setFirestoreLegacyMerged(true);
         setLegacySyncMessage(
-          res.mergedProducts > 0 || res.mergedCategories > 0
-            ? `Migração concluída: ${res.mergedProducts} produto(s) e ${res.mergedCategories} seção(ões) do Firestore somados ao Cloudflare!`
+          totalMergedProducts > 0 || totalMergedCategories > 0
+            ? `Migração concluída: ${totalMergedProducts} produto(s) e ${totalMergedCategories} seção(ões) do Firestore somados ao Cloudflare!`
             : 'Catálogo já sincronizado com o Firestore.',
         );
       } catch (err) {
@@ -520,11 +604,11 @@ export default function App() {
               'A cota gratuita de leitura do Firestore ainda não reiniciou (reinicia às 05h00 de Brasília). Novos produtos já estão sendo salvos normalmente no Cloudflare.',
             );
           }
-        } else if (manual) {
+        } else {
           setLegacySyncMessage(
             err instanceof Error
               ? err.message
-              : 'Não foi possível ler o Firestore agora.',
+              : 'Não foi possível concluir a importação do Firestore agora.',
           );
         }
       } finally {
@@ -538,6 +622,7 @@ export default function App() {
       legacySyncBusy,
       firestoreLegacyMerged,
       firestoreProducts,
+      loadCloudflareCatalog,
     ],
   );
 

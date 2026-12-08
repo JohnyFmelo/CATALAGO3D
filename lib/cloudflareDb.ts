@@ -295,9 +295,18 @@ async function executeD1Raw<T = Record<string, unknown>>(
   } | null;
 
   if (!res.ok || !payload?.success) {
-    const errMsg =
+    const rawMsg =
       payload?.errors?.[0]?.message || `Erro no Cloudflare D1 (${res.status}).`;
-    throw new Error(errMsg);
+    if (
+      res.status === 401 ||
+      res.status === 403 ||
+      /authentication error|invalid api token/i.test(rawMsg)
+    ) {
+      throw new Error(
+        'Token do Cloudflare D1 (CLOUDFLARE_API_TOKEN) inválido ou sem permissão neste servidor.',
+      );
+    }
+    throw new Error(rawMsg);
   }
 
   return payload.result?.[0]?.results || [];
@@ -688,6 +697,12 @@ export async function saveProductInDb(
 
   const backend = getActiveDbBackend();
   if (backend === 'd1') {
+    const photoPayloadBytes = photo.length + JSON.stringify(photos).length;
+    if (photoPayloadBytes > 900_000) {
+      throw new Error(
+        'As fotos ultrapassam o limite do banco D1 sem R2 ativo. Configure o R2 no servidor ou reduza a quantidade de fotos.',
+      );
+    }
     const existingRows = await d1Query<Record<string, unknown>>(
       `SELECT id, clicks, searches, contact_key, created_at FROM products WHERE id = ? LIMIT 1`,
       [docId],
@@ -1171,6 +1186,28 @@ export async function updateOrderStatusInDb(
 // Additive Legacy Merge (Firestore -> D1 / R2)
 // ==========================================
 
+async function runInParallelChunks<T>(
+  items: T[],
+  concurrency: number,
+  fn: (item: T) => Promise<void>,
+): Promise<void> {
+  for (let i = 0; i < items.length; i += concurrency) {
+    await Promise.all(items.slice(i, i + concurrency).map((item) => fn(item)));
+  }
+}
+
+function clampPhotosForD1Row(photoInput: string, photosInput: string[]): { photo: string; photos: string[] } {
+  const photos = [...photosInput];
+  let photo = photoInput;
+  while (photos.length > 1 && photo.length + JSON.stringify(photos).length > 850_000) {
+    photos.pop();
+  }
+  if (!photo || (photos.length > 0 && !photos.includes(photo))) {
+    photo = photos[0] || '';
+  }
+  return { photo, photos };
+}
+
 async function mergeLegacyIntoD1(input: {
   categories: DbCategory[];
   products: DbProduct[];
@@ -1180,35 +1217,43 @@ async function mergeLegacyIntoD1(input: {
   markFirestoreMerged?: boolean;
 }): Promise<{ mergedProducts: number; mergedCategories: number; mergedOrders: number }> {
   const now = Date.now();
-  const existingCats = new Set(
-    (await executeD1Raw<{ id: string }>(`SELECT id FROM categories`)).map((r) => r.id),
-  );
-  const existingProds = new Set(
-    (await executeD1Raw<{ id: string }>(`SELECT id FROM products`)).map((r) => r.id),
-  );
-  const existingOrders = new Set(
-    (await executeD1Raw<{ id: string }>(`SELECT id FROM orders`)).map((r) => r.id),
-  );
+  const [catRows, prodRows, orderRows] = await Promise.all([
+    executeD1Raw<{ id: string }>(`SELECT id FROM categories`),
+    executeD1Raw<{ id: string }>(`SELECT id FROM products`),
+    executeD1Raw<{ id: string }>(`SELECT id FROM orders`),
+  ]);
+  const existingCats = new Set(catRows.map((r) => r.id));
+  const existingProds = new Set(prodRows.map((r) => r.id));
+  const existingOrders = new Set(orderRows.map((r) => r.id));
 
-  let mergedCategories = 0;
+  const catsToInsert: DbCategory[] = [];
   for (const c of input.categories) {
     const id = sanitizeSafeId(c.id);
     if (!id || existingCats.has(id) || RESERVED_SECTION_NAMES.has(normalizeSectionName(c.label))) {
       continue;
     }
-    await executeD1Raw(
-      `INSERT OR IGNORE INTO categories (id, label, sort_order, icon, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
-      [id, String(c.label || id).slice(0, 60), Number(c.order) || 0, String(c.icon || '').slice(0, 40), now, now],
-    );
     existingCats.add(id);
-    mergedCategories += 1;
+    catsToInsert.push({ ...c, id });
   }
 
-  let mergedProducts = 0;
+  await runInParallelChunks(catsToInsert, 5, async (c) => {
+    await executeD1Raw(
+      `INSERT OR IGNORE INTO categories (id, label, sort_order, icon, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
+      [c.id, String(c.label || c.id).slice(0, 60), Number(c.order) || 0, String(c.icon || '').slice(0, 40), now, now],
+    );
+  });
+
+  const prodsToInsert: DbProduct[] = [];
   for (const p of input.products) {
     const id = sanitizeSafeId(p.id);
     if (!id || existingProds.has(id)) continue;
-    const { photo, photos } = normalizePhotos(p.photo, p.photos);
+    existingProds.add(id);
+    prodsToInsert.push({ ...p, id });
+  }
+
+  await runInParallelChunks(prodsToInsert, 5, async (p) => {
+    const normalized = normalizePhotos(p.photo, p.photos);
+    const { photo, photos } = clampPhotosForD1Row(normalized.photo, normalized.photos);
     const ck = p.contactKey === 'johny' || p.contactKey === 'karol' ? p.contactKey : 'johny';
     await executeD1Raw(
       `INSERT OR IGNORE INTO products (
@@ -1217,7 +1262,7 @@ async function mergeLegacyIntoD1(input: {
         manual_price, colors_json, owner_id, contact_key, created_at, updated_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
-        id,
+        p.id,
         String(p.name || 'Peça 3D').slice(0, 120),
         sanitizeSafeId(p.section) || 'Natal',
         p.material === 'PETG' ? 'PETG' : 'PLA',
@@ -1240,14 +1285,17 @@ async function mergeLegacyIntoD1(input: {
         now,
       ],
     );
-    existingProds.add(id);
-    mergedProducts += 1;
-  }
+  });
 
-  let mergedOrders = 0;
+  const ordersToInsert: DbOrder[] = [];
   for (const o of input.orders) {
     const id = sanitizeSafeId(o.id);
     if (!id || existingOrders.has(id)) continue;
+    existingOrders.add(id);
+    ordersToInsert.push({ ...o, id });
+  }
+
+  await runInParallelChunks(ordersToInsert, 5, async (o) => {
     await executeD1Raw(
       `INSERT OR IGNORE INTO orders (
         id, customer_id, customer_email, customer_name, customer_phone, customer_address,
@@ -1256,7 +1304,7 @@ async function mergeLegacyIntoD1(input: {
         created_at_ms, updated_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
-        id,
+        o.id,
         String(o.customerId || ''),
         String(o.customerEmail || ''),
         String(o.customerName || '').slice(0, 120),
@@ -1277,9 +1325,7 @@ async function mergeLegacyIntoD1(input: {
         now,
       ],
     );
-    existingOrders.add(id);
-    mergedOrders += 1;
-  }
+  });
 
   if (input.pricing && input.pricingCustomized) {
     const custRows = await executeD1Raw<{ value_json?: string }>(
@@ -1287,14 +1333,16 @@ async function mergeLegacyIntoD1(input: {
       ['pricing_customized'],
     );
     if (custRows[0]?.value_json !== 'true') {
-      await executeD1Raw(
-        `INSERT OR REPLACE INTO settings (key, value_json, updated_by, updated_at) VALUES (?, ?, ?, ?)`,
-        ['pricing', JSON.stringify(normalizePricing(input.pricing)), 'migration', now],
-      );
-      await executeD1Raw(
-        `INSERT OR REPLACE INTO settings (key, value_json, updated_by, updated_at) VALUES (?, ?, ?, ?)`,
-        ['pricing_customized', 'true', 'migration', now],
-      );
+      await Promise.all([
+        executeD1Raw(
+          `INSERT OR REPLACE INTO settings (key, value_json, updated_by, updated_at) VALUES (?, ?, ?, ?)`,
+          ['pricing', JSON.stringify(normalizePricing(input.pricing)), 'migration', now],
+        ),
+        executeD1Raw(
+          `INSERT OR REPLACE INTO settings (key, value_json, updated_by, updated_at) VALUES (?, ?, ?, ?)`,
+          ['pricing_customized', 'true', 'migration', now],
+        ),
+      ]);
     }
   }
 
@@ -1305,7 +1353,11 @@ async function mergeLegacyIntoD1(input: {
     );
   }
 
-  return { mergedProducts, mergedCategories, mergedOrders };
+  return {
+    mergedProducts: prodsToInsert.length,
+    mergedCategories: catsToInsert.length,
+    mergedOrders: ordersToInsert.length,
+  };
 }
 
 export async function mergeLegacyCatalogInDb(input: {
@@ -1314,6 +1366,7 @@ export async function mergeLegacyCatalogInDb(input: {
   orders?: unknown[];
   pricing?: unknown;
   pricingCustomized?: boolean;
+  markFirestoreMerged?: boolean;
 }): Promise<{
   mergedProducts: number;
   mergedCategories: number;
@@ -1388,6 +1441,7 @@ export async function mergeLegacyCatalogInDb(input: {
     : [];
 
   const pricing = input.pricing ? normalizePricing(input.pricing) : undefined;
+  const shouldMarkMerged = input.markFirestoreMerged !== false;
 
   if (getActiveDbBackend() === 'd1') {
     await ensureD1Schema();
@@ -1397,7 +1451,7 @@ export async function mergeLegacyCatalogInDb(input: {
       orders,
       pricing,
       pricingCustomized: input.pricingCustomized,
-      markFirestoreMerged: true,
+      markFirestoreMerged: shouldMarkMerged,
     });
   }
 
@@ -1440,7 +1494,9 @@ export async function mergeLegacyCatalogInDb(input: {
   state.categories = sortCategories(state.categories);
   state.products = sortProducts(state.products);
   state.orders = sortOrders(state.orders);
-  state.meta.firestoreLegacyMerged = true;
+  if (shouldMarkMerged) {
+    state.meta.firestoreLegacyMerged = true;
+  }
   await writeR2State(state);
 
   return { mergedProducts, mergedCategories, mergedOrders };
