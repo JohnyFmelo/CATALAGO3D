@@ -726,6 +726,7 @@ async function extractFromActiveTab() {
         fallbackSummary = (tmp.textContent || '').replace(/\s+/g, ' ').trim();
       }
 
+      if (typeof design.coverUrl === 'string') pushImg(design.coverUrl);
       if (typeof design.cover === 'string') pushImg(design.cover);
       const pics =
         design?.designExtension?.design_pictures || design?.pictures || [];
@@ -739,10 +740,6 @@ async function extractFromActiveTab() {
           (activeProfileId &&
             instances.find((inst) => String(inst?.id) === String(activeProfileId))) ||
           instances[0];
-
-        if (Array.isArray(chosen?.pictures)) {
-          for (const pic of chosen.pictures) pushImg(pic?.url);
-        }
 
         const modelInfo = chosen?.extention?.modelInfo || chosen;
         const pred = Number(chosen?.prediction || modelInfo?.prediction || 0);
@@ -890,28 +887,33 @@ async function extractFromActiveTab() {
     }
   }
 
-  // 5. Collect ALL gallery thumbnail photos on MakerWorld (avoiding sidebar recommendations)
-  if (isMakerWorld) {
-    const gallerySelectors = [
-      '[class*="gallery" i] img',
-      '[class*="swiper" i] img',
-      '[class*="carousel" i] img',
-      '[class*="slider" i] img',
-      '[class*="thumb" i] img',
-      'img[src*="makerworld.bblmw.com/makerworld/model/"]',
-    ];
-    for (const sel of gallerySelectors) {
-      for (const img of Array.from(document.querySelectorAll(sel))) {
-        if (img.closest('aside, nav, [class*="recommend" i], [class*="idea" i], [class*="related" i]')) {
-          continue;
-        }
+  // MakerWorld also renders profile photos and review images outside the design gallery.
+  if (isMakerWorld && result.images.length < 2) {
+    const gallerySwipers = Array.from(document.querySelectorAll('.swiper')).filter((swiper) => {
+      const rect = swiper.getBoundingClientRect();
+      return (
+        rect.width > 0 &&
+        rect.height > 0 &&
+        rect.top < window.innerHeight * 1.5 &&
+        Array.from(swiper.querySelectorAll('img')).some((img) =>
+          /\/makerworld\/model\/[^/]+\/design\//i.test(
+            img.currentSrc || img.getAttribute('src') || img.getAttribute('data-src') || '',
+          ),
+        )
+      );
+    });
+    const mainGallery =
+      gallerySwipers.find((swiper) => swiper.classList.contains('swiper-fade')) ||
+      gallerySwipers[0];
+    const thumbnailGallery = gallerySwipers.find(
+      (swiper) => swiper !== mainGallery && swiper.classList.contains('swiper-thumbs'),
+    );
+
+    for (const gallery of [mainGallery, thumbnailGallery].filter(Boolean)) {
+      for (const img of Array.from(gallery.querySelectorAll('img'))) {
         const src = img.currentSrc || img.getAttribute('src') || img.getAttribute('data-src') || '';
-        if (src && !/\/avatar\//i.test(src)) {
-          pushImg(src);
-        }
-        if (result.images.length >= 12) break;
+        if (/\/makerworld\/model\/[^/]+\/design\//i.test(src)) pushImg(src);
       }
-      if (result.images.length >= 12) break;
     }
   }
 
@@ -938,19 +940,21 @@ async function extractFromActiveTab() {
   }
 
   const ogImg = getMeta('og:image');
-  if (ogImg) pushImg(ogImg);
+  if (!isMakerWorld && ogImg) pushImg(ogImg);
 
-  for (const img of Array.from(document.querySelectorAll('img'))) {
-    if (img.closest('aside, nav, [class*="recommend" i], [class*="idea" i], [class*="related" i]')) {
-      continue;
+  if (!isMakerWorld) {
+    for (const img of Array.from(document.querySelectorAll('img'))) {
+      if (img.closest('aside, nav, [class*="recommend" i], [class*="idea" i], [class*="related" i]')) {
+        continue;
+      }
+      const rect = img.getBoundingClientRect();
+      const w = img.naturalWidth || rect.width || 0;
+      const h = img.naturalHeight || rect.height || 0;
+      if (w >= 200 && h >= 150) {
+        pushImg(img.currentSrc || img.src);
+      }
+      if (result.images.length >= 12) break;
     }
-    const rect = img.getBoundingClientRect();
-    const w = img.naturalWidth || rect.width || 0;
-    const h = img.naturalHeight || rect.height || 0;
-    if (w >= 200 && h >= 150) {
-      pushImg(img.currentSrc || img.src);
-    }
-    if (result.images.length >= 12) break;
   }
 
   // 6. Final fallback heuristics from visible page text
