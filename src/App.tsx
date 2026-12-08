@@ -1353,7 +1353,7 @@ export default function App() {
                   <strong className="font-semibold text-emerald-600 dark:text-emerald-400">Temos entregas grátis</strong> para pedidos acima de{' '}
                   <strong className="font-semibold">R$ 49,90</strong> dentro de{' '}
                   <strong className="font-semibold">Cuiabá</strong> ou{' '}
-                  <strong className="font-semibold">Várzea Grande</strong>.
+                  <strong className="font-semibold">Várzea Grande</strong>. Entre e aproveite. 😄
                 </span>
               </p>
             </div>
