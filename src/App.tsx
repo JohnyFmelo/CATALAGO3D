@@ -14,13 +14,14 @@ import {
   limit,
   query,
 } from 'firebase/firestore';
-import { RefreshCw, Search, X } from 'lucide-react';
+import { Gift, MapPin, RefreshCw, Search, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import firebaseConfig from '../firebase-applet-config.json';
 import { AdminCategoriesView } from './components/AdminCategoriesView';
 import { AdminListingsView } from './components/AdminListingsView';
 import { AdminPricingView } from './components/AdminPricingView';
 import { AdminProductFormView } from './components/AdminProductFormView';
+import { BrandLogo } from './components/BrandLogo';
 import { ExtensionAuthScreen } from './components/ExtensionAuthScreen';
 import { MyOrdersView } from './components/MyOrdersView';
 import { OwnerBottomBar } from './components/OwnerBottomBar';
@@ -257,6 +258,7 @@ export default function App() {
   const [firestoreCategories, setFirestoreCategories] = useState<CategoryItem[]>([]);
   const [firestoreProducts, setFirestoreProducts] = useState<Product[]>([]);
   const [productsLoaded, setProductsLoaded] = useState(false);
+  const [welcomeDismissed, setWelcomeDismissed] = useState(false);
   const [catalogLoadError, setCatalogLoadError] = useState<string | null>(null);
   const [catalogSyncing, setCatalogSyncing] = useState(false);
   const [firestoreLegacyMerged, setFirestoreLegacyMerged] = useState(true);
@@ -1203,9 +1205,15 @@ export default function App() {
             <div className="space-y-4 sm:space-y-6">
               {/* Storefront Header + Desktop Search */}
               <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                <h2 className="text-xl sm:text-3xl font-bold tracking-tight text-zinc-900 dark:text-zinc-50 text-balance">
-                  {mainTitle}
-                </h2>
+                <div className="min-w-0">
+                  <h2 className="text-xl sm:text-3xl font-bold tracking-tight text-zinc-900 dark:text-zinc-50 text-balance">
+                    {mainTitle}
+                  </h2>
+                  <p className="mt-1.5 inline-flex items-center gap-1.5 text-sm text-zinc-500 dark:text-zinc-400">
+                    <MapPin className="w-4 h-4 shrink-0" />
+                    <span>Atendemos em Cuiabá e Várzea Grande</span>
+                  </p>
+                </div>
 
                 <div className="hidden lg:block relative w-72 shrink-0">
                   <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -1328,6 +1336,45 @@ export default function App() {
         onSaveOrder={handleSaveOrder}
         onClose={() => setSelectedProduct(null)}
       />
+
+      {/* Janela de boas-vindas: informa a região e espera o cliente clicar em "Ver catálogo" */}
+      {!welcomeDismissed && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-zinc-50/95 dark:bg-zinc-950/95 backdrop-blur-sm px-6">
+          <div className="w-full max-w-sm rounded-3xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xl px-6 py-9 text-center space-y-5">
+            <BrandLogo className="mx-auto" />
+
+            <div className="space-y-2">
+              <h2 className="text-xl font-bold tracking-tight text-zinc-900 dark:text-zinc-50">
+                Olá, seja bem-vindo!
+              </h2>
+              <p className="inline-flex items-start gap-2 text-sm text-zinc-600 dark:text-zinc-300 leading-relaxed text-left">
+                <Gift className="w-4 h-4 mt-0.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                <span>
+                  <strong className="font-semibold text-emerald-600 dark:text-emerald-400">Temos entregas grátis</strong> para pedidos acima de{' '}
+                  <strong className="font-semibold">R$ 49,90</strong> dentro de{' '}
+                  <strong className="font-semibold">Cuiabá</strong> ou{' '}
+                  <strong className="font-semibold">Várzea Grande</strong>.
+                </span>
+              </p>
+            </div>
+
+            {productsLoaded ? (
+              <button
+                type="button"
+                onClick={() => setWelcomeDismissed(true)}
+                className="w-full min-h-[48px] rounded-xl bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-sm font-semibold hover:opacity-90 transition-opacity inline-flex items-center justify-center gap-2"
+              >
+                Ver catálogo completo
+              </button>
+            ) : (
+              <div className="w-full min-h-[48px] rounded-xl bg-zinc-100 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400 text-sm font-medium inline-flex items-center justify-center gap-2">
+                <RefreshCw className="w-4 h-4 animate-spin" />
+                Carregando catálogo...
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
