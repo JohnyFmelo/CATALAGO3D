@@ -14,7 +14,7 @@ import {
   limit,
   query,
 } from 'firebase/firestore';
-import { Gift, MapPin, RefreshCw, Search, X } from 'lucide-react';
+import { MapPin, RefreshCw, Search, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import firebaseConfig from '../firebase-applet-config.json';
 import { AdminCategoriesView } from './components/AdminCategoriesView';
@@ -102,6 +102,26 @@ function normalizeSectionName(name: string): string {
     .replace(/[\u0300-\u036f]/g, '')
     .trim()
     .toLowerCase();
+}
+
+// Slug usado na URL de cada seção (ex.: "Natal" -> "natal"; "Todos" -> raiz).
+function sectionToSlug(section: NavSection): string {
+  if (section === 'Destaques') return '';
+  if (section === 'MeusPedidos') return 'meus-pedidos';
+  return normalizeSectionName(section)
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+// Lê o slug da seção a partir do caminho da URL (ex.: "/Natal" -> "natal").
+function readSectionSlugFromPath(): string {
+  try {
+    return normalizeSectionName(decodeURIComponent(window.location.pathname))
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+  } catch {
+    return '';
+  }
 }
 
 function sanitizeIdSlug(name: string): string {
@@ -691,6 +711,48 @@ export default function App() {
     }
     return counts;
   }, [products, categories]);
+
+  // Link direto por seção: /natal abre Natal, /ofertas abre Ofertas, raiz abre "Todos".
+  const initialSectionSlugRef = useRef<string>(readSectionSlugFromPath());
+  const urlSectionResolvedRef = useRef(false);
+
+  useEffect(() => {
+    if (urlSectionResolvedRef.current) return;
+    const slug = initialSectionSlugRef.current;
+
+    if (!slug) {
+      urlSectionResolvedRef.current = true;
+      return;
+    }
+    if (slug === 'ofertas') {
+      urlSectionResolvedRef.current = true;
+      setActiveSection('Ofertas');
+      return;
+    }
+    if (slug === 'meus-pedidos') {
+      urlSectionResolvedRef.current = true;
+      setActiveSection('MeusPedidos');
+      return;
+    }
+    // As categorias só são conhecidas depois que o catálogo carrega
+    if (!productsLoaded) return;
+
+    urlSectionResolvedRef.current = true;
+    const match = categories.find(
+      (cat) => sectionToSlug(cat.id) === slug || sectionToSlug(cat.label) === slug,
+    );
+    if (match) setActiveSection(match.id);
+  }, [categories, productsLoaded]);
+
+  // Mantém a URL apontando para a seção aberta (link compartilhável).
+  useEffect(() => {
+    if (!urlSectionResolvedRef.current) return;
+    const slug = sectionToSlug(activeSection);
+    const target = slug ? `/${slug}` : '/';
+    if (window.location.pathname !== target) {
+      window.history.replaceState(null, '', target);
+    }
+  }, [activeSection]);
 
   // Matching helper for search
   const matchesQuery = useCallback(
@@ -1333,6 +1395,7 @@ export default function App() {
         categories={categories}
         userProfile={userProfile}
         isSignedIn={Boolean(user)}
+        isOwner={isOwner}
         onSaveOrder={handleSaveOrder}
         onClose={() => setSelectedProduct(null)}
       />
@@ -1343,20 +1406,9 @@ export default function App() {
           <div className="w-full max-w-sm rounded-3xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xl px-6 py-9 text-center space-y-5">
             <BrandLogo className="mx-auto" />
 
-            <div className="space-y-2">
-              <h2 className="text-xl font-bold tracking-tight text-zinc-900 dark:text-zinc-50">
-                Olá, seja bem-vindo!
-              </h2>
-              <p className="inline-flex items-start gap-2 text-sm text-zinc-600 dark:text-zinc-300 leading-relaxed text-left">
-                <Gift className="w-4 h-4 mt-0.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                <span>
-                  <strong className="font-semibold text-emerald-600 dark:text-emerald-400">Temos entregas grátis</strong> para pedidos acima de{' '}
-                  <strong className="font-semibold">R$ 49,90</strong> dentro de{' '}
-                  <strong className="font-semibold">Cuiabá</strong> ou{' '}
-                  <strong className="font-semibold">Várzea Grande</strong>. Entre e aproveite. 😄
-                </span>
-              </p>
-            </div>
+            <h2 className="text-xl font-bold tracking-tight text-zinc-900 dark:text-zinc-50">
+              Olá, seja bem-vindo!
+            </h2>
 
             {productsLoaded ? (
               <button
@@ -1369,7 +1421,7 @@ export default function App() {
             ) : (
               <div className="w-full min-h-[48px] rounded-xl bg-zinc-100 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400 text-sm font-medium inline-flex items-center justify-center gap-2">
                 <RefreshCw className="w-4 h-4 animate-spin" />
-                Carregando catálogo...
+                Estamos preparando seu catálogo...
               </div>
             )}
           </div>

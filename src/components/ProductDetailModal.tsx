@@ -1,4 +1,12 @@
-import { Check, X } from 'lucide-react';
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  ExternalLink,
+  Maximize2,
+  Share2,
+  X,
+} from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import whatsappIcon from '../../whatsapp-svgrepo-com.svg';
 import {
@@ -25,6 +33,7 @@ interface ProductDetailModalProps {
   categories: CategoryItem[];
   userProfile: UserProfile | null;
   isSignedIn: boolean;
+  isOwner?: boolean;
   onSaveOrder: (orderData: {
     product: Product;
     quantity: number;
@@ -42,6 +51,7 @@ export function ProductDetailModal({
   categories,
   userProfile,
   isSignedIn,
+  isOwner = false,
   onSaveOrder,
   onClose,
 }: ProductDetailModalProps) {
@@ -49,7 +59,9 @@ export function ProductDetailModal({
   const [selectedColor, setSelectedColor] = useState('');
   const [colorError, setColorError] = useState(false);
   const [shareNotice, setShareNotice] = useState('');
+  const [lightboxOpen, setLightboxOpen] = useState(false);
   const colorSectionRef = useRef<HTMLDivElement | null>(null);
+  const touchStartXRef = useRef<number | null>(null);
 
   const availableColors = useMemo(
     () => normalizeProductColors(product?.colors),
@@ -60,19 +72,21 @@ export function ProductDetailModal({
     setActivePhotoIndex(0);
     setColorError(false);
     setShareNotice('');
+    setLightboxOpen(false);
     setSelectedColor(availableColors.length === 1 ? availableColors[0] : '');
   }, [product, availableColors]);
 
   useEffect(() => {
     if (!product) return;
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      // Com a foto ampliada, o ESC fecha só a ampliação.
+      if (e.key === 'Escape' && !lightboxOpen) {
         onClose();
       }
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [product, onClose]);
+  }, [product, onClose, lightboxOpen]);
 
   const gallery = useMemo(() => {
     if (!product) return [];
@@ -86,11 +100,87 @@ export function ProductDetailModal({
     return list;
   }, [product]);
 
+  // Atalhos de teclado da foto ampliada (setas navegam, ESC fecha)
+  const lightboxCount = gallery.length;
+  useEffect(() => {
+    if (!lightboxOpen) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setLightboxOpen(false);
+        return;
+      }
+      if (lightboxCount < 2) return;
+      if (e.key === 'ArrowRight') {
+        setActivePhotoIndex((i) => (i + 1) % lightboxCount);
+      } else if (e.key === 'ArrowLeft') {
+        setActivePhotoIndex((i) => (i - 1 + lightboxCount) % lightboxCount);
+      }
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [lightboxOpen, lightboxCount]);
+
   if (!product) return null;
 
   const discount = getDiscountPercent(product.price, product.oldPrice);
   const unitPriceFormatted = formatBRL(product.price);
   const currentPhoto = gallery[activePhotoIndex] || product.photo || '';
+
+  const showPrevPhoto = () => {
+    if (gallery.length < 2) return;
+    setActivePhotoIndex((i) => (i - 1 + gallery.length) % gallery.length);
+  };
+
+  const showNextPhoto = () => {
+    if (gallery.length < 2) return;
+    setActivePhotoIndex((i) => (i + 1) % gallery.length);
+  };
+
+  const handleTouchStart = (e: React.TouchEvent) => {
+    touchStartXRef.current = e.touches[0]?.clientX ?? null;
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    const start = touchStartXRef.current;
+    touchStartXRef.current = null;
+    if (start === null) return;
+    const end = e.changedTouches[0]?.clientX ?? start;
+    const delta = end - start;
+    if (Math.abs(delta) < 50) return;
+    if (delta < 0) showNextPhoto();
+    else showPrevPhoto();
+  };
+
+  const productUrl = (() => {
+    const raw = product.makerWorldUrl?.trim() || '';
+    if (!raw) return '';
+    try {
+      const url = new URL(raw);
+      return url.protocol === 'http:' || url.protocol === 'https:'
+        ? url.href
+        : '';
+    } catch {
+      return '';
+    }
+  })();
+
+  const handleShareProductLink = async () => {
+    if (!productUrl) return;
+    if (typeof navigator !== 'undefined' && navigator.share) {
+      try {
+        await navigator.share({ title: product.name, url: productUrl });
+        return;
+      } catch {
+        // Compartilhamento cancelado ou indisponível: tenta copiar o link.
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(productUrl);
+      setShareNotice('Link do produto copiado.');
+    } catch {
+      setShareNotice('Não foi possível copiar o link.');
+    }
+  };
 
   const needsColorSelection = availableColors.length > 1;
   const effectiveColor =
@@ -157,6 +247,7 @@ export function ProductDetailModal({
   };
 
   return (
+    <>
     <div
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-xs p-0 sm:p-4"
       role="dialog"
@@ -182,7 +273,12 @@ export function ProductDetailModal({
         </button>
 
         <div className="flex-1 min-h-0 overflow-y-auto">
-          <div className="relative w-full h-56 sm:h-64 bg-zinc-100 dark:bg-zinc-800">
+          <button
+            type="button"
+            onClick={() => setLightboxOpen(true)}
+            aria-label="Ampliar foto do produto"
+            className="relative block w-full h-56 sm:h-64 bg-zinc-100 dark:bg-zinc-800 cursor-zoom-in"
+          >
             <ProductVisual
               photo={currentPhoto}
               emoji={product.emoji}
@@ -190,7 +286,12 @@ export function ProductDetailModal({
               size="detail"
               className="w-full h-full"
             />
-          </div>
+            {currentPhoto && (
+              <span className="absolute bottom-3 right-3 z-10 w-9 h-9 rounded-full bg-black/55 text-white flex items-center justify-center">
+                <Maximize2 className="w-4 h-4" />
+              </span>
+            )}
+          </button>
 
           {gallery.length > 1 && (
             <div className="px-5 pt-3 flex items-center gap-2 overflow-x-auto no-scrollbar">
@@ -342,6 +443,33 @@ export function ProductDetailModal({
               {product.description}
             </p>
           )}
+
+          {isOwner && productUrl && (
+            <div className="p-3.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/70 space-y-2">
+              <span className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                Link do produto (salvo no cadastro)
+              </span>
+              <div className="flex items-center gap-2">
+                <a
+                  href={productUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex-1 min-w-0 inline-flex items-center gap-1.5 text-xs text-blue-600 dark:text-blue-400 hover:underline truncate"
+                >
+                  <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{productUrl}</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => void handleShareProductLink()}
+                  className="shrink-0 min-h-[34px] px-3 py-1.5 rounded-lg bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-xs font-medium inline-flex items-center gap-1.5 hover:opacity-90 transition-opacity"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  <span>Compartilhar</span>
+                </button>
+              </div>
+            </div>
+          )}
           </div>
         </div>
 
@@ -372,5 +500,92 @@ export function ProductDetailModal({
         </div>
       </div>
     </div>
+
+    {lightboxOpen && currentPhoto && (
+      <div
+        className="fixed inset-0 z-[80] bg-black/95 flex items-center justify-center"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Foto ampliada"
+        onClick={() => setLightboxOpen(false)}
+        onTouchStart={handleTouchStart}
+        onTouchEnd={handleTouchEnd}
+      >
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            setLightboxOpen(false);
+          }}
+          aria-label="Fechar foto ampliada"
+          className="absolute top-4 right-4 z-20 min-w-[44px] min-h-[44px] rounded-full bg-white/15 text-white flex items-center justify-center hover:bg-white/25 transition-colors"
+        >
+          <X className="w-6 h-6" />
+        </button>
+
+        {gallery.length > 1 && (
+          <span className="absolute top-5 left-1/2 -translate-x-1/2 text-white/85 text-sm font-medium">
+            {activePhotoIndex + 1} / {gallery.length}
+          </span>
+        )}
+
+        {gallery.length > 1 && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              showPrevPhoto();
+            }}
+            aria-label="Foto anterior"
+            className="absolute left-2 sm:left-5 z-20 min-w-[44px] min-h-[44px] rounded-full bg-white/15 text-white flex items-center justify-center hover:bg-white/25 transition-colors"
+          >
+            <ChevronLeft className="w-7 h-7" />
+          </button>
+        )}
+
+        <img
+          src={currentPhoto}
+          alt={product.name}
+          referrerPolicy="no-referrer"
+          onClick={(e) => e.stopPropagation()}
+          className="max-w-none w-auto max-h-[88vh] sm:max-h-[92vh] object-contain select-none"
+          style={{ width: 'min(140vw, 1400px)', maxWidth: 'none' }}
+        />
+
+        {gallery.length > 1 && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              showNextPhoto();
+            }}
+            aria-label="Próxima foto"
+            className="absolute right-2 sm:right-5 z-20 min-w-[44px] min-h-[44px] rounded-full bg-white/15 text-white flex items-center justify-center hover:bg-white/25 transition-colors"
+          >
+            <ChevronRight className="w-7 h-7" />
+          </button>
+        )}
+
+        {gallery.length > 1 && (
+          <div className="absolute bottom-5 left-1/2 -translate-x-1/2 flex items-center gap-2">
+            {gallery.map((src, idx) => (
+              <button
+                key={`lb-${idx}-${src.slice(0, 16)}`}
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setActivePhotoIndex(idx);
+                }}
+                aria-label={`Ver foto ${idx + 1}`}
+                className={`w-2 h-2 rounded-full transition-colors ${
+                  idx === activePhotoIndex ? 'bg-white' : 'bg-white/40'
+                }`}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+    )}
+    </>
   );
 }
