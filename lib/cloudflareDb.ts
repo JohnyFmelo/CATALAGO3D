@@ -38,6 +38,7 @@ export interface DbProduct {
   searches: number;
   manualPrice: boolean;
   colors: string[];
+  commissionRate?: number;
   ownerId?: string;
   contactKey?: 'johny' | 'karol';
   createdAt?: number;
@@ -351,6 +352,7 @@ async function ensureD1Schema(): Promise<void> {
       searches INTEGER NOT NULL DEFAULT 0,
       manual_price INTEGER NOT NULL DEFAULT 0,
       colors_json TEXT NOT NULL DEFAULT '[]',
+      commission_rate REAL NOT NULL DEFAULT 0,
       owner_id TEXT NOT NULL DEFAULT '',
       contact_key TEXT NOT NULL DEFAULT '',
       created_at INTEGER NOT NULL DEFAULT 0,
@@ -404,6 +406,7 @@ async function ensureD1Schema(): Promise<void> {
   for (const alter of [
     `ALTER TABLE orders ADD COLUMN affiliate_commission REAL NOT NULL DEFAULT 0`,
     `ALTER TABLE orders ADD COLUMN affiliate_commission_rate REAL NOT NULL DEFAULT 0`,
+    `ALTER TABLE products ADD COLUMN commission_rate REAL NOT NULL DEFAULT 0`,
   ]) {
     try {
       await executeD1Raw(alter);
@@ -528,6 +531,10 @@ function parseD1ProductRow(row: Record<string, unknown>): DbProduct {
     searches: Number(row.searches) || 0,
     manualPrice: Boolean(Number(row.manual_price)),
     colors,
+    commissionRate:
+      Number.isFinite(Number(row.commission_rate)) && Number(row.commission_rate) > 0
+        ? Math.min(1, Number(row.commission_rate))
+        : undefined,
     ownerId: row.owner_id ? String(row.owner_id) : undefined,
     contactKey: ck === 'johny' || ck === 'karol' ? ck : undefined,
     createdAt: Number(row.created_at) || undefined,
@@ -569,7 +576,7 @@ function parseD1OrderRow(row: Record<string, unknown>): DbOrder {
 const PRODUCT_LIST_COLUMNS =
   'id, name, section, material, price, old_price, emoji, description, photo, ' +
   'maker_world_url, hours, grams, clicks, searches, manual_price, colors_json, ' +
-  'owner_id, contact_key, created_at, updated_at';
+  'commission_rate, owner_id, contact_key, created_at, updated_at';
 
 export async function getPublicCatalogData(
   options: { includePhotos?: boolean } = {},
@@ -754,6 +761,11 @@ export async function saveProductInDb(
   const grams = Math.min(50000, Math.max(0, Number(payload.grams) || 0));
   const manualPrice = Boolean(payload.manualPrice);
   const colors = normalizeColors(payload.colors);
+  const commissionRateRaw = Number(payload.commissionRate);
+  const commissionRate =
+    Number.isFinite(commissionRateRaw) && commissionRateRaw > 0
+      ? Math.min(1, Math.round(commissionRateRaw * 10000) / 10000)
+      : 0;
   const { photo, photos } = normalizePhotos(payload.photo, payload.photos);
 
   const requestedId = sanitizeSafeId(payload.id);
@@ -785,8 +797,8 @@ export async function saveProductInDb(
       `INSERT INTO products (
         id, name, section, material, price, old_price, emoji, description,
         photo, photos_json, maker_world_url, hours, grams, clicks, searches,
-        manual_price, colors_json, owner_id, contact_key, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        manual_price, colors_json, commission_rate, owner_id, contact_key, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         name = excluded.name,
         section = excluded.section,
@@ -802,6 +814,7 @@ export async function saveProductInDb(
         grams = excluded.grams,
         manual_price = excluded.manual_price,
         colors_json = excluded.colors_json,
+        commission_rate = excluded.commission_rate,
         owner_id = excluded.owner_id,
         contact_key = excluded.contact_key,
         updated_at = excluded.updated_at`,
@@ -823,6 +836,7 @@ export async function saveProductInDb(
         searches,
         manualPrice ? 1 : 0,
         JSON.stringify(colors),
+        commissionRate,
         admin.uid,
         contactKey,
         createdAt,
@@ -848,6 +862,7 @@ export async function saveProductInDb(
       searches,
       manualPrice,
       colors,
+      commissionRate: commissionRate > 0 ? commissionRate : undefined,
       ownerId: admin.uid,
       contactKey,
       createdAt,
@@ -876,6 +891,7 @@ export async function saveProductInDb(
     searches: existing?.searches || 0,
     manualPrice,
     colors,
+    commissionRate: commissionRate > 0 ? commissionRate : undefined,
     ownerId: admin.uid,
     contactKey,
     createdAt: existing?.createdAt || now,
@@ -1335,8 +1351,8 @@ async function mergeLegacyIntoD1(input: {
       `INSERT OR IGNORE INTO products (
         id, name, section, material, price, old_price, emoji, description,
         photo, photos_json, maker_world_url, hours, grams, clicks, searches,
-        manual_price, colors_json, owner_id, contact_key, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        manual_price, colors_json, commission_rate, owner_id, contact_key, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         p.id,
         String(p.name || 'Peça 3D').slice(0, 120),
@@ -1355,6 +1371,7 @@ async function mergeLegacyIntoD1(input: {
         Math.max(0, Number(p.searches) || 0),
         p.manualPrice ? 1 : 0,
         JSON.stringify(normalizeColors(p.colors)),
+        Number(p.commissionRate) > 0 ? Math.min(1, Number(p.commissionRate)) : 0,
         String(p.ownerId || ''),
         ck,
         Number(p.createdAt) || now,
@@ -1485,6 +1502,7 @@ export async function mergeLegacyCatalogInDb(input: {
           searches: Math.max(0, Number(p.searches) || 0),
           manualPrice: Boolean(p.manualPrice),
           colors: normalizeColors(p.colors),
+          commissionRate: Number(p.commissionRate) > 0 ? Math.min(1, Number(p.commissionRate)) : undefined,
           ownerId: p.ownerId ? String(p.ownerId) : undefined,
           contactKey: ck,
         };

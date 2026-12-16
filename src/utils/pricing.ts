@@ -171,9 +171,9 @@ export function calculateProductProfitability(
 }
 
 export function calculateAffiliateCommission(
-  product: Pick<Product, 'hours' | 'grams' | 'material' | 'price'>,
+  product: Pick<Product, 'hours' | 'grams' | 'material' | 'price' | 'commissionRate'>,
   settings: PricingSettings,
-  rate: number = AFFILIATE_COMMISSION_RATE,
+  rate?: number,
 ): number | null {
   const profitability = calculateProductProfitability(
     {
@@ -185,7 +185,14 @@ export function calculateAffiliateCommission(
     settings,
   );
   if (!profitability || profitability.profit <= 0) return null;
-  return Math.round(profitability.profit * rate * 100) / 100;
+  // Taxa por produto quando configurada pelo admin; senão a taxa padrão (50%).
+  const effectiveRate =
+    Number.isFinite(rate) && Number(rate) > 0
+      ? Number(rate)
+      : product.commissionRate && product.commissionRate > 0
+        ? product.commissionRate
+        : AFFILIATE_COMMISSION_RATE;
+  return Math.round(profitability.profit * effectiveRate * 100) / 100;
 }
 
 export function calculateAdjustedProductPrices(

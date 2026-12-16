@@ -195,6 +195,20 @@
           </label>
 
           <div class="field">
+            <label for="field-commission">Taxa de comissão do afiliado (%)</label>
+            <input
+              id="field-commission"
+              type="number"
+              step="any"
+              min="0"
+              max="100"
+              placeholder="Padrão: 50% do lucro"
+              class="input mono"
+            />
+            <p id="commission-preview" class="muted small hidden"></p>
+          </div>
+
+          <div class="field">
             <label for="field-description">Descrição</label>
             <textarea
               id="field-description"

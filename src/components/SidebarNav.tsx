@@ -426,7 +426,7 @@ export function SidebarNav({
               className="min-h-[44px] px-2 py-2.5 rounded-xl text-xs font-semibold text-white dark:text-zinc-900 bg-zinc-900 dark:bg-zinc-100 hover:opacity-90 flex items-center justify-center gap-1.5 transition-opacity"
             >
               <Users className="w-4 h-4 shrink-0" />
-              <span className="truncate">Seja afiliado</span>
+              <span className="truncate">Afiliado</span>
             </button>
           </div>
         )}

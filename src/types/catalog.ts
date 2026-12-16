@@ -40,6 +40,7 @@ export interface Product {
   searches: number;
   manualPrice?: boolean;
   colors?: string[];
+  commissionRate?: number;
   ownerId?: string;
   contactKey?: 'johny' | 'karol';
   createdAt?: unknown;

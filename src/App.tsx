@@ -198,6 +198,8 @@ function mapProductDocs(
       searches: Number(data.searches) || 0,
       manualPrice: Boolean(data.manualPrice),
       colors: normalizeProductColors(data.colors),
+      commissionRate:
+        Number(data.commissionRate) > 0 ? Math.min(1, Number(data.commissionRate)) : undefined,
       ownerId: data.ownerId ? String(data.ownerId) : undefined,
       contactKey:
         data.contactKey === 'johny' || data.contactKey === 'karol'
@@ -265,6 +267,30 @@ function parsePricingDoc(d: Record<string, unknown>): PricingSettings {
   };
 }
 
+const AFFILIATE_PHONE_KEY_PREFIX = 'criar-studio-affiliate-phone:';
+
+// Guarda o WhatsApp do afiliado no navegador para cadastrar apenas uma vez.
+function loadStoredAffiliatePhone(uid: string): string {
+  if (!uid) return '';
+  try {
+    return (window.localStorage.getItem(AFFILIATE_PHONE_KEY_PREFIX + uid) || '').replace(
+      /\D/g,
+      '',
+    );
+  } catch {
+    return '';
+  }
+}
+
+function saveStoredAffiliatePhone(uid: string, digits: string): void {
+  if (!uid || digits.length < 10) return;
+  try {
+    window.localStorage.setItem(AFFILIATE_PHONE_KEY_PREFIX + uid, digits);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export default function App() {
   const isExtAuthMode =
     typeof window !== 'undefined' &&
@@ -295,8 +321,9 @@ export default function App() {
     return new URLSearchParams(window.location.search).get('produto') || '';
   });
 
-  // Cadastro obrigatório do WhatsApp do afiliado
+  // Cadastro do WhatsApp do afiliado (único, lembrado no navegador)
   const [affiliateGateDismissed, setAffiliateGateDismissed] = useState(false);
+  const [affiliateGateForceOpen, setAffiliateGateForceOpen] = useState(false);
   const [affiliatePhoneDraft, setAffiliatePhoneDraft] = useState('');
   const [affiliatePhoneSaving, setAffiliatePhoneSaving] = useState(false);
   const [affiliatePhoneError, setAffiliatePhoneError] = useState<string | null>(null);
@@ -370,12 +397,24 @@ export default function App() {
 
   const isAffiliate = accountType === 'afiliado' && Boolean(user) && !isOwner;
 
-  const affiliateWhatsApp = (userProfile?.phone || '').replace(/\D/g, '');
+  // WhatsApp do afiliado: usa o do perfil e, na ausência, o guardado no navegador.
+  // Cadastra-se uma única vez por conta — não é pedido novamente.
+  const profileAffiliatePhone = (userProfile?.phone || '').replace(/\D/g, '');
+  const affiliateWhatsApp =
+    profileAffiliatePhone.length >= 10
+      ? profileAffiliatePhone
+      : loadStoredAffiliatePhone(user?.uid || '');
   const showAffiliateGate =
     isAffiliate &&
     Boolean(userProfile) &&
-    affiliateWhatsApp.length < 10 &&
-    !affiliateGateDismissed;
+    (affiliateGateForceOpen ||
+      (affiliateWhatsApp.length < 10 && !affiliateGateDismissed));
+
+  // Persiste o WhatsApp do perfil localmente (resiliente a falhas de carregamento).
+  useEffect(() => {
+    if (!user || profileAffiliatePhone.length < 10) return;
+    saveStoredAffiliatePhone(user.uid, profileAffiliatePhone);
+  }, [user, profileAffiliatePhone]);
 
   // Abre o produto do anúncio quando o visitante chega por um link compartilhado (?produto=)
   useEffect(() => {
@@ -1003,6 +1042,10 @@ export default function App() {
       setAffiliatePhoneError('Informe um WhatsApp válido com DDD.');
       return;
     }
+    if (user) {
+      // Guarda localmente: o cadastro é único e não deve ser pedido novamente.
+      saveStoredAffiliatePhone(user.uid, digits);
+    }
     setAffiliatePhoneSaving(true);
     setAffiliatePhoneError(null);
     try {
@@ -1011,13 +1054,13 @@ export default function App() {
         phone: digits,
         address: userProfile?.address || '',
       });
+    } catch (err) {
+      // Mesmo com falha no servidor, mantém o cadastro local e não pede de novo.
+      console.warn('Falha ao sincronizar o WhatsApp do afiliado.', err);
+    } finally {
+      setAffiliateGateForceOpen(false);
       setAffiliateGateDismissed(true);
       setAffiliatePhoneDraft('');
-    } catch (err) {
-      setAffiliatePhoneError(
-        err instanceof Error ? err.message : 'Não foi possível salvar seu WhatsApp.',
-      );
-    } finally {
       setAffiliatePhoneSaving(false);
     }
   };
@@ -1035,6 +1078,10 @@ export default function App() {
     const affiliateCommission = isAffiliate
       ? calculateAffiliateCommission(orderData.product, pricingSettings)
       : null;
+    const effectiveCommissionRate =
+      orderData.product.commissionRate && orderData.product.commissionRate > 0
+        ? orderData.product.commissionRate
+        : AFFILIATE_COMMISSION_RATE;
     const res = await postCloudflareDb<{ order: CustomerOrder }>('create-order', {
       customerName: orderData.customerName || user.displayName || '',
       customerPhone: orderData.customerPhone,
@@ -1049,7 +1096,7 @@ export default function App() {
       colorPreference: orderData.colorPreference,
       notes: orderData.notes,
       affiliateCommission: affiliateCommission ?? 0,
-      affiliateCommissionRate: isAffiliate ? AFFILIATE_COMMISSION_RATE : 0,
+      affiliateCommissionRate: isAffiliate ? effectiveCommissionRate : 0,
     });
     setOrders((prev) => [res.order, ...prev]);
   };
@@ -1078,6 +1125,7 @@ export default function App() {
     grams: number;
     manualPrice: boolean;
     colors: string[];
+    commissionRate?: number;
   }) => {
     if (!user || !isOwner) {
       throw new Error('Faça login como administrador para salvar.');
@@ -1106,6 +1154,7 @@ export default function App() {
       grams: payload.grams,
       manualPrice: Boolean(payload.manualPrice),
       colors: cleanColors,
+      commissionRate: payload.commissionRate,
       contactKey,
     });
 
@@ -1280,7 +1329,12 @@ export default function App() {
         isOwner={isOwner}
         isAffiliate={isAffiliate}
         affiliateWhatsApp={affiliateWhatsApp || null}
-        onRegisterAffiliatePhone={() => setAffiliateGateDismissed(false)}
+        onRegisterAffiliatePhone={() => {
+          setAffiliatePhoneDraft(affiliateWhatsApp);
+          setAffiliatePhoneError(null);
+          setAffiliateGateForceOpen(true);
+          setAffiliateGateDismissed(false);
+        }}
         isManagingCategories={isOwner && adminTab === 'secoes'}
         userEmail={user?.email || null}
         userName={userProfile?.displayName || user?.displayName || null}
@@ -1505,7 +1559,11 @@ export default function App() {
         isSignedIn={Boolean(user)}
         isAffiliate={isAffiliate}
         commission={selectedProductCommission}
-        commissionRate={AFFILIATE_COMMISSION_RATE}
+        commissionRate={
+          selectedProduct?.commissionRate && selectedProduct.commissionRate > 0
+            ? selectedProduct.commissionRate
+            : AFFILIATE_COMMISSION_RATE
+        }
         affiliateRef={affiliateRef || null}
         isOwner={isOwner}
         onSaveOrder={handleSaveOrder}
@@ -1566,7 +1624,10 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => setAffiliateGateDismissed(true)}
+                onClick={() => {
+                  setAffiliateGateForceOpen(false);
+                  setAffiliateGateDismissed(true);
+                }}
                 className="w-full min-h-[40px] rounded-xl text-xs font-medium text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors"
               >
                 Agora não

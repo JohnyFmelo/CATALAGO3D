@@ -306,6 +306,9 @@ function updateLiveCalc() {
     `${material} (${calc.usedWeightGrams}g): ${formatBRL(calc.materialCost)} · Energia: ${formatBRL(calc.energyCost)} · Máquina: ${formatBRL(calc.machineCost)} · Erros/Emb.: ${formatBRL(calc.errorCost + calc.packagingCost)}`;
 
   const profitBox = el('profit-box');
+  const commissionPreview = el('commission-preview');
+  const commissionInput = parseNum(el('field-commission').value);
+  const commissionPercent = commissionInput > 0 ? Math.min(100, commissionInput) : 50;
   if (price > 0) {
     const profit = Math.round((price - calc.cost) * 100) / 100;
     const margin = Math.round((profit / price) * 1000) / 10;
@@ -317,8 +320,17 @@ function updateLiveCalc() {
     el('profit-value').textContent = `${profit >= 0 ? '+' : ''}${formatBRL(profit)}`;
     el('profit-margin').textContent = `Margem: ${margin.toFixed(1)}%`;
     el('profit-markup').textContent = `S/ custo: ${markup.toFixed(1)}%`;
+
+    if (commissionPreview && profit > 0) {
+      const commissionValue = Math.round(profit * (commissionPercent / 100) * 100) / 100;
+      commissionPreview.textContent = `Comissão do afiliado: ${formatBRL(commissionValue)} (${commissionPercent}% do lucro)`;
+      commissionPreview.classList.remove('hidden');
+    } else if (commissionPreview) {
+      commissionPreview.classList.add('hidden');
+    }
   } else {
     profitBox.classList.add('hidden');
+    if (commissionPreview) commissionPreview.classList.add('hidden');
   }
 }
 
@@ -1040,6 +1052,9 @@ async function handlePublish(e) {
   const oldPriceRaw = parseNum(el('field-old-price').value);
   const oldPrice = oldPriceRaw > 0 ? Math.round(oldPriceRaw * 100) / 100 : 0;
   const manualPrice = el('field-manual-price').checked;
+  const commissionInput = parseNum(el('field-commission').value);
+  const commissionRate =
+    commissionInput > 0 ? Math.min(100, commissionInput) / 100 : undefined;
   const description = el('field-description').value.trim().slice(0, 1200);
   const makerWorldUrl = el('field-url').value.trim().slice(0, 500);
 
@@ -1122,6 +1137,7 @@ async function handlePublish(e) {
         hours,
         grams,
         manualPrice,
+        commissionRate,
         colors: selectedColors.slice(0, 20),
         contactKey,
       }),
@@ -1352,7 +1368,7 @@ async function init() {
   el('field-hours').addEventListener('input', handleDurationInput);
   el('field-hours').addEventListener('blur', handleDurationBlur);
 
-  ['field-grams', 'field-material', 'field-price'].forEach((id) => {
+  ['field-grams', 'field-material', 'field-price', 'field-commission'].forEach((id) => {
     el(id).addEventListener('input', updateLiveCalc);
     el(id).addEventListener('change', updateLiveCalc);
   });

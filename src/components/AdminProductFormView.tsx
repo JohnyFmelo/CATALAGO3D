@@ -59,6 +59,7 @@ interface AdminProductFormViewProps {
     grams: number;
     manualPrice: boolean;
     colors: string[];
+    commissionRate?: number;
   }) => Promise<void>;
   onDelete: (productId: string) => Promise<void>;
   onClose: () => void;
@@ -86,6 +87,7 @@ export function AdminProductFormView({
   const [priceStr, setPriceStr] = useState('');
   const [oldPriceStr, setOldPriceStr] = useState('');
   const [manualPrice, setManualPrice] = useState(false);
+  const [commissionRateStr, setCommissionRateStr] = useState('');
   const [emoji, setEmoji] = useState('📦');
   const [description, setDescription] = useState('');
   const [selectedColors, setSelectedColors] = useState<string[]>([]);
@@ -113,6 +115,11 @@ export function AdminProductFormView({
         editingProduct.oldPrice > 0 ? String(editingProduct.oldPrice) : '',
       );
       setManualPrice(Boolean(editingProduct.manualPrice));
+      setCommissionRateStr(
+        editingProduct.commissionRate && editingProduct.commissionRate > 0
+          ? String(Math.round(editingProduct.commissionRate * 1000) / 10)
+          : '',
+      );
       setEmoji(editingProduct.emoji || '📦');
       setDescription(editingProduct.description || '');
       setSelectedColors(normalizeProductColors(editingProduct.colors));
@@ -141,6 +148,7 @@ export function AdminProductFormView({
       setPriceStr('');
       setOldPriceStr('');
       setManualPrice(false);
+      setCommissionRateStr('');
       setEmoji('📦');
       setDescription('');
       setSelectedColors([]);
@@ -268,6 +276,17 @@ export function AdminProductFormView({
     );
   }, [hoursStr, gramsStr, material, priceStr, pricingSettings, parseNum]);
 
+  // Taxa de comissão do afiliado (% do lucro). Vazio = taxa padrão (50%).
+  const commissionPercent = useMemo(() => {
+    const parsed = parseNum(commissionRateStr);
+    return Number.isFinite(parsed) && parsed > 0 ? Math.min(100, parsed) : 50;
+  }, [commissionRateStr, parseNum]);
+
+  const liveCommission = useMemo(() => {
+    if (!liveProfitability || liveProfitability.profit <= 0) return null;
+    return Math.round(liveProfitability.profit * (commissionPercent / 100) * 100) / 100;
+  }, [liveProfitability, commissionPercent]);
+
   const adjustPrice = (
     currentValue: string,
     setValue: (value: string) => void,
@@ -383,6 +402,11 @@ export function AdminProductFormView({
     const oldPrice = parseNum(oldPriceStr);
     const hours = Math.max(0, parseDurationToHours(hoursStr));
     const grams = Math.max(0, parseNum(gramsStr));
+    const commissionInput = parseNum(commissionRateStr);
+    const commissionRate =
+      Number.isFinite(commissionInput) && commissionInput > 0
+        ? Math.min(100, commissionInput) / 100
+        : undefined;
 
     if (!trimmedName) {
       setSaveStatus('Digite o nome do produto.');
@@ -430,6 +454,7 @@ export function AdminProductFormView({
         grams: Math.min(50000, grams),
         manualPrice,
         colors: normalizeProductColors(selectedColors),
+        commissionRate,
       });
       setSaveStatus('Salvo!');
     } catch (err) {
@@ -874,6 +899,46 @@ export function AdminProductFormView({
               className={inputClass}
             />
           </div>
+        </div>
+
+        {/* Taxa de comissão do afiliado */}
+        <div className="p-4 rounded-xl bg-emerald-50/60 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900/50 space-y-2">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <label
+              htmlFor="field-commission"
+              className="block text-xs font-medium text-emerald-800 dark:text-emerald-300"
+            >
+              Taxa de comissão do afiliado (%)
+            </label>
+            <span className="text-[11px] text-emerald-700/80 dark:text-emerald-400/80">
+              Padrão: 50% do lucro
+            </span>
+          </div>
+          <div className="flex items-center gap-2 flex-wrap">
+            <input
+              id="field-commission"
+              type="number"
+              step="any"
+              min="0"
+              max="100"
+              value={commissionRateStr}
+              onChange={(e) => setCommissionRateStr(e.target.value)}
+              placeholder="50"
+              className={`${inputClass} font-mono-num max-w-[120px]`}
+            />
+            <span className="text-sm font-medium text-emerald-800 dark:text-emerald-300">
+              % do lucro
+            </span>
+            {liveCommission !== null && (
+              <span className="font-mono-num text-sm font-semibold text-emerald-700 dark:text-emerald-300 ml-auto">
+                {formatBRL(liveCommission)} por venda
+              </span>
+            )}
+          </div>
+          <p className="text-[11px] text-emerald-700/80 dark:text-emerald-400/80">
+            Deixe em branco para usar a taxa padrão (50%). O percentual incide sobre a
+            lucratividade (preço − custo) de cada venda pelo link do afiliado.
+          </p>
         </div>
 
         <div className="space-y-1.5">
