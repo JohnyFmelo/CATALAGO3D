@@ -274,7 +274,7 @@ export function AdminCategoriesView({
             Seções de menu ({categories.length})
           </h2>
           <p className="text-xs sm:text-sm text-zinc-500 dark:text-zinc-400 mt-0.5">
-            Crie, renomeie, escolha ícones, reordene ou remova as categorias do menu. Destaques e Ofertas são automáticos e fixos.
+            Crie, renomeie, escolha ícones, reordene ou remova as categorias do menu. Todos e Ofertas são automáticos e fixos.
           </p>
         </div>
         <button

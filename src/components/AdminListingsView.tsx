@@ -7,11 +7,12 @@ import {
   PanelRight,
   Pencil,
   Scale,
+  Search,
   TrendingDown,
   TrendingUp,
   X,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { ChromeExtensionModal } from './ChromeExtensionModal';
 import {
   CategoryItem,
@@ -40,6 +41,15 @@ interface AdminListingsViewProps {
   onClose: () => void;
 }
 
+// Normaliza texto para busca (ignora acentos e maiúsculas).
+function normalizeSearch(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
 export function AdminListingsView({
   products,
   categories,
@@ -49,12 +59,42 @@ export function AdminListingsView({
   onClose,
 }: AdminListingsViewProps) {
   const [extensionModalOpen, setExtensionModalOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sectionFilter, setSectionFilter] = useState('todas');
+
+  const sectionOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const cat of categories) map.set(cat.id, cat.label);
+    for (const product of products) {
+      if (product.section && !map.has(product.section)) {
+        map.set(product.section, product.section);
+      }
+    }
+    return Array.from(map, ([id, label]) => ({ id, label }));
+  }, [categories, products]);
+
+  const filteredProducts = useMemo(() => {
+    const term = normalizeSearch(searchQuery);
+    return products.filter((product) => {
+      if (sectionFilter !== 'todas' && product.section !== sectionFilter) {
+        return false;
+      }
+      if (!term) return true;
+      return (
+        normalizeSearch(product.name).includes(term) ||
+        normalizeSearch(product.description || '').includes(term)
+      );
+    });
+  }, [products, searchQuery, sectionFilter]);
+
+  const isFiltering = searchQuery.trim().length > 0 || sectionFilter !== 'todas';
 
   return (
     <section className="max-w-3xl mx-auto space-y-5 pb-24">
       <div className="flex items-center justify-between gap-3 pb-4 border-b border-zinc-200 dark:border-zinc-800">
         <h2 className="text-xl sm:text-2xl font-bold text-zinc-900 dark:text-zinc-50">
-          Anúncios ({products.length})
+          Anúncios ({filteredProducts.length}
+          {isFiltering ? ` de ${products.length}` : ''})
         </h2>
         <div className="flex items-center gap-2">
           <button
@@ -87,15 +127,62 @@ export function AdminListingsView({
         </div>
       </div>
 
+      <div className="flex flex-col sm:flex-row gap-2">
+        <div className="relative flex-1">
+          <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="search"
+            aria-label="Pesquisar anúncio"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Pesquisar anúncio"
+            className="w-full min-h-[44px] pl-10 pr-10 py-2.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-sm text-zinc-900 dark:text-zinc-50 placeholder-zinc-400 focus:outline-none focus:border-zinc-900 dark:focus:border-zinc-100"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              aria-label="Limpar busca"
+              className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg flex items-center justify-center text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-50"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+
+        <select
+          aria-label="Filtrar por seção"
+          value={sectionFilter}
+          onChange={(e) => setSectionFilter(e.target.value)}
+          className="min-h-[44px] sm:w-56 px-3.5 py-2.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-sm text-zinc-900 dark:text-zinc-50 focus:outline-none focus:border-zinc-900 dark:focus:border-zinc-100"
+        >
+          <option value="todas">Todas as seções</option>
+          {sectionOptions.map((option) => (
+            <option key={option.id} value={option.id}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+      </div>
+
       {products.length === 0 ? (
         <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-8 text-center">
           <p className="text-sm sm:text-base text-zinc-500 dark:text-zinc-400">
             Nenhum anúncio ainda. Toque em Novo para começar.
           </p>
         </div>
+      ) : filteredProducts.length === 0 ? (
+        <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-8 text-center space-y-1">
+          <p className="text-sm sm:text-base text-zinc-500 dark:text-zinc-400">
+            Nenhum anúncio encontrado para esse filtro.
+          </p>
+          <p className="text-xs text-zinc-400 dark:text-zinc-500">
+            Ajuste a busca ou troque a seção selecionada.
+          </p>
+        </div>
       ) : (
         <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl divide-y divide-zinc-200 dark:divide-zinc-800 overflow-hidden">
-          {products.map((product) => {
+          {filteredProducts.map((product) => {
             const discount = getDiscountPercent(product.price, product.oldPrice);
             const profitInfo = calculateProductProfitability(
               product,

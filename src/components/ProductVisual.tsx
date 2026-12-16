@@ -16,6 +16,7 @@ export function ProductVisual({
   className = '',
 }: ProductVisualProps) {
   const [imgError, setImgError] = useState(false);
+  const [imgLoaded, setImgLoaded] = useState(false);
   const hasPhoto = Boolean(photo && photo.trim().length > 0) && !imgError;
 
   if (hasPhoto) {
@@ -23,13 +24,22 @@ export function ProductVisual({
       <div
         className={`relative overflow-hidden bg-zinc-100 dark:bg-zinc-800 ${className}`}
       >
+        {!imgLoaded && (
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 animate-pulse bg-zinc-200 dark:bg-zinc-700/70"
+          />
+        )}
         <img
           src={photo}
           alt={name}
           referrerPolicy="no-referrer"
           loading={size === 'detail' ? 'eager' : 'lazy'}
+          onLoad={() => setImgLoaded(true)}
           onError={() => setImgError(true)}
-          className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+          className={`w-full h-full object-cover transition-all duration-300 group-hover:scale-[1.03] ${
+            imgLoaded ? 'opacity-100' : 'opacity-0'
+          }`}
         />
       </div>
     );

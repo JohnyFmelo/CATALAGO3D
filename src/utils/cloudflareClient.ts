@@ -49,6 +49,21 @@ export async function fetchCloudflareSnapshot(): Promise<CloudflareSnapshot> {
   return data;
 }
 
+export async function fetchProductPhotos(productId: string): Promise<string[]> {
+  try {
+    const res = await fetch(
+      `/api/db?productPhotos=${encodeURIComponent(productId)}`,
+    );
+    const data = (await res.json().catch(() => null)) as
+      | { ok?: boolean; photos?: string[] }
+      | null;
+    if (!res.ok || !data?.ok || !Array.isArray(data.photos)) return [];
+    return data.photos.filter((p) => typeof p === 'string' && p.length > 0);
+  } catch {
+    return [];
+  }
+}
+
 export async function postCloudflareDb<T = Record<string, unknown>>(
   action: string,
   payload: Record<string, unknown> = {},

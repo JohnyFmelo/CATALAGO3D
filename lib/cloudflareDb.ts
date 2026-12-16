@@ -3,7 +3,7 @@ import {
   getR2JsonObject,
   isR2Configured,
   putR2JsonObject,
-} from './r2';
+} from './r2.js';
 
 export type FilamentMaterial = 'PLA' | 'PETG';
 export type OrderStatus =
@@ -230,7 +230,13 @@ function sortCategories(items: DbCategory[]): DbCategory[] {
 }
 
 function sortProducts(items: DbProduct[]): DbProduct[] {
-  return [...items].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+  // Lançamentos recentes primeiro; empate mantém ordem alfabética (sort estável).
+  return [...items].sort((a, b) => {
+    const ta = a.createdAt || 0;
+    const tb = b.createdAt || 0;
+    if (tb !== ta) return tb - ta;
+    return a.name.localeCompare(b.name, 'pt-BR');
+  });
 }
 
 function sortOrders(items: DbOrder[]): DbOrder[] {
@@ -297,9 +303,18 @@ async function executeD1Raw<T = Record<string, unknown>>(
   } | null;
 
   if (!res.ok || !payload?.success) {
-    const errMsg =
+    const rawMsg =
       payload?.errors?.[0]?.message || `Erro no Cloudflare D1 (${res.status}).`;
-    throw new Error(errMsg);
+    if (
+      res.status === 401 ||
+      res.status === 403 ||
+      /authentication error|invalid api token/i.test(rawMsg)
+    ) {
+      throw new Error(
+        'Token do Cloudflare D1 (CLOUDFLARE_API_TOKEN) inválido ou sem permissão neste servidor.',
+      );
+    }
+    throw new Error(rawMsg);
   }
 
   return payload.result?.[0]?.results || [];
@@ -550,7 +565,15 @@ function parseD1OrderRow(row: Record<string, unknown>): DbOrder {
 // Public & Authenticated Data Operations
 // ==========================================
 
-export async function getPublicCatalogData(): Promise<{
+// Colunas leves: tudo do produto EXCETO photos_json (a galeria pesa ~75% do payload).
+const PRODUCT_LIST_COLUMNS =
+  'id, name, section, material, price, old_price, emoji, description, photo, ' +
+  'maker_world_url, hours, grams, clicks, searches, manual_price, colors_json, ' +
+  'owner_id, contact_key, created_at, updated_at';
+
+export async function getPublicCatalogData(
+  options: { includePhotos?: boolean } = {},
+): Promise<{
   backend: 'd1' | 'r2';
   categories: DbCategory[];
   products: DbProduct[];
@@ -558,9 +581,10 @@ export async function getPublicCatalogData(): Promise<{
 }> {
   const backend = getActiveDbBackend();
   if (backend === 'd1') {
+    const productColumns = options.includePhotos ? '*' : PRODUCT_LIST_COLUMNS;
     const [catRows, prodRows, metaRows] = await Promise.all([
       d1Query<Record<string, unknown>>(`SELECT id, label, sort_order, icon FROM categories`),
-      d1Query<Record<string, unknown>>(`SELECT * FROM products`),
+      d1Query<Record<string, unknown>>(`SELECT ${productColumns} FROM products`),
       d1Query<{ key: string; value_json: string }>(
         `SELECT key, value_json FROM settings WHERE key IN ('firestore_legacy_merged', 'pricing_customized')`,
       ),
@@ -593,6 +617,39 @@ export async function getPublicCatalogData(): Promise<{
   };
 }
 
+// Busca só a galeria de um produto (usada quando o cliente abre o detalhe).
+// Evita carregar todas as fotos de todos os produtos no catálogo.
+export async function getProductPhotosFromDb(
+  productId: string,
+): Promise<string[] | null> {
+  const id = sanitizeSafeId(productId);
+  if (!id) return null;
+  const backend = getActiveDbBackend();
+
+  if (backend === 'd1') {
+    const rows = await d1Query<{ photo?: string; photos_json?: string }>(
+      `SELECT photo, photos_json FROM products WHERE id = ? LIMIT 1`,
+      [id],
+    );
+    if (rows.length === 0) return null;
+    let extra: string[] = [];
+    try {
+      const parsed = JSON.parse(String(rows[0].photos_json || '[]'));
+      if (Array.isArray(parsed)) {
+        extra = parsed.map((p) => String(p || '').trim()).filter(Boolean);
+      }
+    } catch {
+      extra = [];
+    }
+    return normalizePhotos(String(rows[0].photo || ''), extra).photos;
+  }
+
+  const state = await readR2State();
+  const found = state.products.find((p) => p.id === id);
+  if (!found) return null;
+  return normalizePhotos(found.photo, found.photos).photos;
+}
+
 export async function getUserSnapshotData(user: {
   uid: string;
   email: string;
@@ -606,7 +663,9 @@ export async function getUserSnapshotData(user: {
   pricing?: DbPricingSettings;
   meta: DbMeta;
 }> {
-  const pub = await getPublicCatalogData();
+  // Admin recebe a galeria completa (precisa para editar sem perder fotos);
+  // demais usuários recebem só a capa e buscam o resto sob demanda.
+  const pub = await getPublicCatalogData({ includePhotos: user.isAdmin });
 
   if (pub.backend === 'd1') {
     const orderRows = user.isAdmin
@@ -704,6 +763,12 @@ export async function saveProductInDb(
 
   const backend = getActiveDbBackend();
   if (backend === 'd1') {
+    const photoPayloadBytes = photo.length + JSON.stringify(photos).length;
+    if (photoPayloadBytes > 900_000) {
+      throw new Error(
+        'As fotos ultrapassam o limite do banco D1 sem R2 ativo. Configure o R2 no servidor ou reduza a quantidade de fotos.',
+      );
+    }
     const existingRows = await d1Query<Record<string, unknown>>(
       `SELECT id, clicks, searches, contact_key, created_at FROM products WHERE id = ? LIMIT 1`,
       [docId],
@@ -939,7 +1004,7 @@ export async function createCategoryInDb(
   const label = String(labelRaw || '').trim().slice(0, 60);
   if (!label) throw new Error('Digite o nome da nova seção.');
   if (RESERVED_SECTION_NAMES.has(normalizeSectionName(label))) {
-    throw new Error('Destaques e Ofertas são automáticos e fixos no menu.');
+    throw new Error('Todos e Ofertas são automáticos e fixos no menu.');
   }
   const icon = String(iconRaw || '').trim().slice(0, 40);
   const id = sanitizeIdSlug(label);
@@ -972,7 +1037,7 @@ export async function updateCategoryInDb(
   const label = String(labelRaw || '').trim().slice(0, 60);
   if (!id || !label) throw new Error('O nome da seção não pode ficar vazio.');
   if (RESERVED_SECTION_NAMES.has(normalizeSectionName(label))) {
-    throw new Error('Destaques e Ofertas são automáticos e fixos no menu.');
+    throw new Error('Todos e Ofertas são automáticos e fixos no menu.');
   }
   const icon = String(iconRaw || '').trim().slice(0, 40);
   const current = await ensureMaterializedCategories();
@@ -1197,6 +1262,28 @@ export async function updateOrderStatusInDb(
 // Additive Legacy Merge (Firestore -> D1 / R2)
 // ==========================================
 
+async function runInParallelChunks<T>(
+  items: T[],
+  concurrency: number,
+  fn: (item: T) => Promise<void>,
+): Promise<void> {
+  for (let i = 0; i < items.length; i += concurrency) {
+    await Promise.all(items.slice(i, i + concurrency).map((item) => fn(item)));
+  }
+}
+
+function clampPhotosForD1Row(photoInput: string, photosInput: string[]): { photo: string; photos: string[] } {
+  const photos = [...photosInput];
+  let photo = photoInput;
+  while (photos.length > 1 && photo.length + JSON.stringify(photos).length > 850_000) {
+    photos.pop();
+  }
+  if (!photo || (photos.length > 0 && !photos.includes(photo))) {
+    photo = photos[0] || '';
+  }
+  return { photo, photos };
+}
+
 async function mergeLegacyIntoD1(input: {
   categories: DbCategory[];
   products: DbProduct[];
@@ -1206,35 +1293,43 @@ async function mergeLegacyIntoD1(input: {
   markFirestoreMerged?: boolean;
 }): Promise<{ mergedProducts: number; mergedCategories: number; mergedOrders: number }> {
   const now = Date.now();
-  const existingCats = new Set(
-    (await executeD1Raw<{ id: string }>(`SELECT id FROM categories`)).map((r) => r.id),
-  );
-  const existingProds = new Set(
-    (await executeD1Raw<{ id: string }>(`SELECT id FROM products`)).map((r) => r.id),
-  );
-  const existingOrders = new Set(
-    (await executeD1Raw<{ id: string }>(`SELECT id FROM orders`)).map((r) => r.id),
-  );
+  const [catRows, prodRows, orderRows] = await Promise.all([
+    executeD1Raw<{ id: string }>(`SELECT id FROM categories`),
+    executeD1Raw<{ id: string }>(`SELECT id FROM products`),
+    executeD1Raw<{ id: string }>(`SELECT id FROM orders`),
+  ]);
+  const existingCats = new Set(catRows.map((r) => r.id));
+  const existingProds = new Set(prodRows.map((r) => r.id));
+  const existingOrders = new Set(orderRows.map((r) => r.id));
 
-  let mergedCategories = 0;
+  const catsToInsert: DbCategory[] = [];
   for (const c of input.categories) {
     const id = sanitizeSafeId(c.id);
     if (!id || existingCats.has(id) || RESERVED_SECTION_NAMES.has(normalizeSectionName(c.label))) {
       continue;
     }
-    await executeD1Raw(
-      `INSERT OR IGNORE INTO categories (id, label, sort_order, icon, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
-      [id, String(c.label || id).slice(0, 60), Number(c.order) || 0, String(c.icon || '').slice(0, 40), now, now],
-    );
     existingCats.add(id);
-    mergedCategories += 1;
+    catsToInsert.push({ ...c, id });
   }
 
-  let mergedProducts = 0;
+  await runInParallelChunks(catsToInsert, 5, async (c) => {
+    await executeD1Raw(
+      `INSERT OR IGNORE INTO categories (id, label, sort_order, icon, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
+      [c.id, String(c.label || c.id).slice(0, 60), Number(c.order) || 0, String(c.icon || '').slice(0, 40), now, now],
+    );
+  });
+
+  const prodsToInsert: DbProduct[] = [];
   for (const p of input.products) {
     const id = sanitizeSafeId(p.id);
     if (!id || existingProds.has(id)) continue;
-    const { photo, photos } = normalizePhotos(p.photo, p.photos);
+    existingProds.add(id);
+    prodsToInsert.push({ ...p, id });
+  }
+
+  await runInParallelChunks(prodsToInsert, 5, async (p) => {
+    const normalized = normalizePhotos(p.photo, p.photos);
+    const { photo, photos } = clampPhotosForD1Row(normalized.photo, normalized.photos);
     const ck = p.contactKey === 'johny' || p.contactKey === 'karol' ? p.contactKey : 'johny';
     await executeD1Raw(
       `INSERT OR IGNORE INTO products (
@@ -1243,7 +1338,7 @@ async function mergeLegacyIntoD1(input: {
         manual_price, colors_json, owner_id, contact_key, created_at, updated_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
-        id,
+        p.id,
         String(p.name || 'Peça 3D').slice(0, 120),
         sanitizeSafeId(p.section) || 'Natal',
         p.material === 'PETG' ? 'PETG' : 'PLA',
@@ -1266,14 +1361,17 @@ async function mergeLegacyIntoD1(input: {
         now,
       ],
     );
-    existingProds.add(id);
-    mergedProducts += 1;
-  }
+  });
 
-  let mergedOrders = 0;
+  const ordersToInsert: DbOrder[] = [];
   for (const o of input.orders) {
     const id = sanitizeSafeId(o.id);
     if (!id || existingOrders.has(id)) continue;
+    existingOrders.add(id);
+    ordersToInsert.push({ ...o, id });
+  }
+
+  await runInParallelChunks(ordersToInsert, 5, async (o) => {
     await executeD1Raw(
       `INSERT OR IGNORE INTO orders (
         id, customer_id, customer_email, customer_name, customer_phone, customer_address,
@@ -1282,7 +1380,7 @@ async function mergeLegacyIntoD1(input: {
         affiliate_commission, affiliate_commission_rate, created_at_ms, updated_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
-        id,
+        o.id,
         String(o.customerId || ''),
         String(o.customerEmail || ''),
         String(o.customerName || '').slice(0, 120),
@@ -1305,9 +1403,7 @@ async function mergeLegacyIntoD1(input: {
         now,
       ],
     );
-    existingOrders.add(id);
-    mergedOrders += 1;
-  }
+  });
 
   if (input.pricing && input.pricingCustomized) {
     const custRows = await executeD1Raw<{ value_json?: string }>(
@@ -1315,14 +1411,16 @@ async function mergeLegacyIntoD1(input: {
       ['pricing_customized'],
     );
     if (custRows[0]?.value_json !== 'true') {
-      await executeD1Raw(
-        `INSERT OR REPLACE INTO settings (key, value_json, updated_by, updated_at) VALUES (?, ?, ?, ?)`,
-        ['pricing', JSON.stringify(normalizePricing(input.pricing)), 'migration', now],
-      );
-      await executeD1Raw(
-        `INSERT OR REPLACE INTO settings (key, value_json, updated_by, updated_at) VALUES (?, ?, ?, ?)`,
-        ['pricing_customized', 'true', 'migration', now],
-      );
+      await Promise.all([
+        executeD1Raw(
+          `INSERT OR REPLACE INTO settings (key, value_json, updated_by, updated_at) VALUES (?, ?, ?, ?)`,
+          ['pricing', JSON.stringify(normalizePricing(input.pricing)), 'migration', now],
+        ),
+        executeD1Raw(
+          `INSERT OR REPLACE INTO settings (key, value_json, updated_by, updated_at) VALUES (?, ?, ?, ?)`,
+          ['pricing_customized', 'true', 'migration', now],
+        ),
+      ]);
     }
   }
 
@@ -1333,7 +1431,11 @@ async function mergeLegacyIntoD1(input: {
     );
   }
 
-  return { mergedProducts, mergedCategories, mergedOrders };
+  return {
+    mergedProducts: prodsToInsert.length,
+    mergedCategories: catsToInsert.length,
+    mergedOrders: ordersToInsert.length,
+  };
 }
 
 export async function mergeLegacyCatalogInDb(input: {
@@ -1342,6 +1444,7 @@ export async function mergeLegacyCatalogInDb(input: {
   orders?: unknown[];
   pricing?: unknown;
   pricingCustomized?: boolean;
+  markFirestoreMerged?: boolean;
 }): Promise<{
   mergedProducts: number;
   mergedCategories: number;
@@ -1418,6 +1521,7 @@ export async function mergeLegacyCatalogInDb(input: {
     : [];
 
   const pricing = input.pricing ? normalizePricing(input.pricing) : undefined;
+  const shouldMarkMerged = input.markFirestoreMerged !== false;
 
   if (getActiveDbBackend() === 'd1') {
     await ensureD1Schema();
@@ -1427,7 +1531,7 @@ export async function mergeLegacyCatalogInDb(input: {
       orders,
       pricing,
       pricingCustomized: input.pricingCustomized,
-      markFirestoreMerged: true,
+      markFirestoreMerged: shouldMarkMerged,
     });
   }
 
@@ -1470,7 +1574,9 @@ export async function mergeLegacyCatalogInDb(input: {
   state.categories = sortCategories(state.categories);
   state.products = sortProducts(state.products);
   state.orders = sortOrders(state.orders);
-  state.meta.firestoreLegacyMerged = true;
+  if (shouldMarkMerged) {
+    state.meta.firestoreLegacyMerged = true;
+  }
   await writeR2State(state);
 
   return { mergedProducts, mergedCategories, mergedOrders };

@@ -14,13 +14,14 @@ import {
   limit,
   query,
 } from 'firebase/firestore';
-import { RefreshCw, Search, X } from 'lucide-react';
+import { MapPin, RefreshCw, Search, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import firebaseConfig from '../firebase-applet-config.json';
 import { AdminCategoriesView } from './components/AdminCategoriesView';
 import { AdminListingsView } from './components/AdminListingsView';
 import { AdminPricingView } from './components/AdminPricingView';
 import { AdminProductFormView } from './components/AdminProductFormView';
+import { BrandLogo } from './components/BrandLogo';
 import { ExtensionAuthScreen } from './components/ExtensionAuthScreen';
 import { MyOrdersView } from './components/MyOrdersView';
 import { OwnerBottomBar } from './components/OwnerBottomBar';
@@ -63,9 +64,13 @@ import {
 import { normalizeProductColors } from './utils/productColors';
 import {
   fetchCloudflareSnapshot,
+  fetchProductPhotos,
   postCloudflareDb,
 } from './utils/cloudflareClient';
-import { uploadPhotoToR2IfConfigured } from './utils/r2Upload';
+import {
+  isR2DisabledForSession,
+  uploadPhotoToR2IfConfigured,
+} from './utils/r2Upload';
 
 const LEGACY_SAMPLE_IDS = new Set([
   'natal-arvore-low-poly',
@@ -99,6 +104,26 @@ function normalizeSectionName(name: string): string {
     .replace(/[\u0300-\u036f]/g, '')
     .trim()
     .toLowerCase();
+}
+
+// Slug usado na URL de cada seção (ex.: "Natal" -> "natal"; "Todos" -> raiz).
+function sectionToSlug(section: NavSection): string {
+  if (section === 'Destaques') return '';
+  if (section === 'MeusPedidos') return 'meus-pedidos';
+  return normalizeSectionName(section)
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+// Lê o slug da seção a partir do caminho da URL (ex.: "/Natal" -> "natal").
+function readSectionSlugFromPath(): string {
+  try {
+    return normalizeSectionName(decodeURIComponent(window.location.pathname))
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+  } catch {
+    return '';
+  }
 }
 
 function sanitizeIdSlug(name: string): string {
@@ -186,6 +211,16 @@ function mapProductDocs(
   return items;
 }
 
+function getProductCreatedAtMs(product: Product): number {
+  const value = product.createdAt as
+    | number
+    | { toMillis?: () => number }
+    | undefined;
+  if (typeof value === 'number') return value;
+  if (value && typeof value.toMillis === 'function') return value.toMillis();
+  return 0;
+}
+
 function mapOrderDocs(
   docs: Array<{ id: string; data: () => Record<string, unknown> }>,
 ): CustomerOrder[] {
@@ -254,6 +289,7 @@ export default function App() {
   const [firestoreCategories, setFirestoreCategories] = useState<CategoryItem[]>([]);
   const [firestoreProducts, setFirestoreProducts] = useState<Product[]>([]);
   const [productsLoaded, setProductsLoaded] = useState(false);
+  const [welcomeDismissed, setWelcomeDismissed] = useState(false);
   const [catalogLoadError, setCatalogLoadError] = useState<string | null>(null);
   const [catalogSyncing, setCatalogSyncing] = useState(false);
   const [firestoreLegacyMerged, setFirestoreLegacyMerged] = useState(true);
@@ -461,26 +497,37 @@ export default function App() {
       }
 
       try {
-        const [catSnap, prodSnap, orderSnap, pricingSnap] = await Promise.all([
+        const [catSnap, prodSnap] = await Promise.all([
           getDocs(query(collection(db, 'categories'), limit(100))),
           getDocs(query(collection(db, 'products'), limit(150))),
-          getDocs(query(collection(db, 'orders'), limit(100))),
-          getDoc(doc(db, 'settings', 'pricing')),
+        ]);
+        const [orderSnap, pricingSnap] = await Promise.all([
+          getDocs(query(collection(db, 'orders'), limit(100))).catch(() => null),
+          getDoc(doc(db, 'settings', 'pricing')).catch(() => null),
         ]);
 
         const legacyCategories = mapCategoryDocs(catSnap.docs);
+        const existingIds = new Set(firestoreProducts.map((p) => p.id));
         const rawProducts = mapProductDocs(prodSnap.docs).filter(
-          (p) => !LEGACY_SAMPLE_IDS.has(p.id),
+          (p) => !LEGACY_SAMPLE_IDS.has(p.id) && !existingIds.has(p.id),
         );
-        const legacyOrders = mapOrderDocs(orderSnap.docs);
-        const legacyPricing = pricingSnap.exists()
-          ? parsePricingDoc(pricingSnap.data())
-          : undefined;
+        const legacyOrders = (orderSnap ? mapOrderDocs(orderSnap.docs) : []).map((o) => ({
+          ...o,
+          productPhoto: o.productPhoto.startsWith('data:')
+            ? ''
+            : o.productPhoto.slice(0, 500),
+        }));
+        const legacyPricing =
+          pricingSnap && pricingSnap.exists()
+            ? parsePricingDoc(pricingSnap.data())
+            : undefined;
 
-        // Upload any old Base64 photos to Cloudflare R2 before storing in D1/R2 DB
+        // Upload any old Base64 photos to Cloudflare R2 (bounded concurrency, stops if R2 returns 501)
         const uploadedUrlCache = new Map<string, string>();
         const uploadDedup = async (src: string): Promise<string> => {
-          if (!src || !src.startsWith('data:image/')) return src;
+          if (!src || !src.startsWith('data:image/') || isR2DisabledForSession()) {
+            return src;
+          }
           const cached = uploadedUrlCache.get(src);
           if (cached) return cached;
           const uploaded = await uploadPhotoToR2IfConfigured(src);
@@ -488,19 +535,28 @@ export default function App() {
           return uploaded;
         };
 
-        const existingIds = new Set(firestoreProducts.map((p) => p.id));
         const migratedProducts: Product[] = [];
-        for (const prod of rawProducts) {
-          if (existingIds.has(prod.id)) {
+        for (let idx = 0; idx < rawProducts.length; idx += 1) {
+          const prod = rawProducts[idx];
+          if (isR2DisabledForSession()) {
             migratedProducts.push(prod);
             continue;
           }
+          setLegacySyncMessage(
+            `Preparando fotos do Firestore (${idx + 1}/${rawProducts.length})...`,
+          );
+          const candidatePhotos = prod.photos.slice(0, 10);
           const nextPhotos: string[] = [];
-          for (const ph of prod.photos.slice(0, 10)) {
-            const url = await uploadDedup(ph);
-            if (url && !nextPhotos.includes(url)) nextPhotos.push(url);
+          for (let j = 0; j < candidatePhotos.length; j += 4) {
+            const chunk = candidatePhotos.slice(j, j + 4);
+            const urls = await Promise.all(chunk.map((ph) => uploadDedup(ph)));
+            for (const url of urls) {
+              if (url && !nextPhotos.includes(url)) nextPhotos.push(url);
+            }
           }
-          const nextCover = prod.photo ? await uploadDedup(prod.photo) : nextPhotos[0] || '';
+          const nextCover = prod.photo
+            ? await uploadDedup(prod.photo)
+            : nextPhotos[0] || '';
           migratedProducts.push({
             ...prod,
             photo: nextCover || nextPhotos[0] || '',
@@ -508,30 +564,91 @@ export default function App() {
           });
         }
 
-        const res = await postCloudflareDb<{
+        // Split migratedProducts into byte-safe and count-safe batches (<800 KB and <=4 items)
+        const productBatches: Product[][] = [];
+        let currentBatch: Product[] = [];
+        let currentBytes = 0;
+        for (const prod of migratedProducts) {
+          const prodBytes = JSON.stringify(prod).length;
+          if (
+            currentBatch.length >= 4 ||
+            (currentBatch.length > 0 && currentBytes + prodBytes > 800_000)
+          ) {
+            productBatches.push(currentBatch);
+            currentBatch = [];
+            currentBytes = 0;
+          }
+          currentBatch.push(prod);
+          currentBytes += prodBytes;
+        }
+        if (currentBatch.length > 0) {
+          productBatches.push(currentBatch);
+        }
+        if (productBatches.length === 0) {
+          productBatches.push([]);
+        }
+
+        type MergeBatchResponse = {
           mergedProducts: number;
           mergedCategories: number;
           mergedOrders: number;
-          categories: CategoryItem[];
-          products: Product[];
+          categories?: CategoryItem[];
+          products?: Product[];
           orders?: CustomerOrder[];
           pricing?: PricingSettings;
-        }>('merge-legacy', {
-          categories: legacyCategories,
-          products: migratedProducts,
-          orders: legacyOrders,
-          pricing: legacyPricing,
-          pricingCustomized: pricingSnap.exists(),
-        });
+        };
 
-        setFirestoreCategories(res.categories || []);
-        setFirestoreProducts(res.products || []);
-        if (Array.isArray(res.orders)) setOrders(res.orders);
-        if (res.pricing) setPricingSettings(res.pricing);
+        let totalMergedProducts = 0;
+        let totalMergedCategories = 0;
+        let sentCount = 0;
+        let finalRes: MergeBatchResponse | null = null;
+
+        try {
+          for (let bIdx = 0; bIdx < productBatches.length; bIdx += 1) {
+            const batch = productBatches[bIdx];
+            const isFirst = bIdx === 0;
+            const isLast = bIdx === productBatches.length - 1;
+            sentCount += batch.length;
+
+            if (migratedProducts.length > 0) {
+              setLegacySyncMessage(
+                `Importando do Firestore (${sentCount}/${migratedProducts.length} produtos)...`,
+              );
+            }
+
+            const batchRes = await postCloudflareDb<MergeBatchResponse>('merge-legacy', {
+              categories: isFirst ? legacyCategories : [],
+              products: batch,
+              orders: isFirst ? legacyOrders : [],
+              ...(isFirst
+                ? {
+                    pricing: legacyPricing,
+                    pricingCustomized: Boolean(pricingSnap?.exists()),
+                  }
+                : {}),
+              markFirestoreMerged: isLast,
+              skipSnapshot: !isLast,
+            });
+
+            totalMergedProducts += batchRes.mergedProducts || 0;
+            totalMergedCategories += batchRes.mergedCategories || 0;
+            if (isLast) {
+              finalRes = batchRes;
+            }
+          }
+        } catch (batchErr) {
+          void loadCloudflareCatalog();
+          throw batchErr;
+        }
+
+        if (finalRes?.categories) setFirestoreCategories(finalRes.categories);
+        if (finalRes?.products) setFirestoreProducts(finalRes.products);
+        if (Array.isArray(finalRes?.orders)) setOrders(finalRes.orders);
+        if (finalRes?.pricing) setPricingSettings(finalRes.pricing);
         setFirestoreLegacyMerged(true);
         setLegacySyncMessage(
-          res.mergedProducts > 0 || res.mergedCategories > 0
-            ? `Migração concluída: ${res.mergedProducts} produto(s) e ${res.mergedCategories} seção(ões) do Firestore somados ao Cloudflare!`
+          totalMergedProducts > 0 || totalMergedCategories > 0
+            ? `Migração concluída: ${totalMergedProducts} produto(s) e ${totalMergedCategories} seção(ões) do Firestore somados ao Cloudflare!`
             : 'Catálogo já sincronizado com o Firestore.',
         );
       } catch (err) {
@@ -541,11 +658,11 @@ export default function App() {
               'A cota gratuita de leitura do Firestore ainda não reiniciou (reinicia às 05h00 de Brasília). Novos produtos já estão sendo salvos normalmente no Cloudflare.',
             );
           }
-        } else if (manual) {
+        } else {
           setLegacySyncMessage(
             err instanceof Error
               ? err.message
-              : 'Não foi possível ler o Firestore agora.',
+              : 'Não foi possível concluir a importação do Firestore agora.',
           );
         }
       } finally {
@@ -559,6 +676,7 @@ export default function App() {
       legacySyncBusy,
       firestoreLegacyMerged,
       firestoreProducts,
+      loadCloudflareCatalog,
     ],
   );
 
@@ -615,6 +733,48 @@ export default function App() {
     return counts;
   }, [products, categories]);
 
+  // Link direto por seção: /natal abre Natal, /ofertas abre Ofertas, raiz abre "Todos".
+  const initialSectionSlugRef = useRef<string>(readSectionSlugFromPath());
+  const urlSectionResolvedRef = useRef(false);
+
+  useEffect(() => {
+    if (urlSectionResolvedRef.current) return;
+    const slug = initialSectionSlugRef.current;
+
+    if (!slug) {
+      urlSectionResolvedRef.current = true;
+      return;
+    }
+    if (slug === 'ofertas') {
+      urlSectionResolvedRef.current = true;
+      setActiveSection('Ofertas');
+      return;
+    }
+    if (slug === 'meus-pedidos') {
+      urlSectionResolvedRef.current = true;
+      setActiveSection('MeusPedidos');
+      return;
+    }
+    // As categorias só são conhecidas depois que o catálogo carrega
+    if (!productsLoaded) return;
+
+    urlSectionResolvedRef.current = true;
+    const match = categories.find(
+      (cat) => sectionToSlug(cat.id) === slug || sectionToSlug(cat.label) === slug,
+    );
+    if (match) setActiveSection(match.id);
+  }, [categories, productsLoaded]);
+
+  // Mantém a URL apontando para a seção aberta (link compartilhável).
+  useEffect(() => {
+    if (!urlSectionResolvedRef.current) return;
+    const slug = sectionToSlug(activeSection);
+    const target = slug ? `/${slug}` : '/';
+    if (window.location.pathname !== target) {
+      window.history.replaceState(null, '', target);
+    }
+  }, [activeSection]);
+
   // Matching helper for search
   const matchesQuery = useCallback(
     (product: Product, term: string) => {
@@ -669,9 +829,10 @@ export default function App() {
     }
 
     if (activeSection === 'Destaques') {
-      return [...products]
-        .sort((a, b) => b.clicks - a.clicks || b.searches - a.searches)
-        .slice(0, 8);
+      // "Todos": lançamentos mais recentes no topo.
+      return [...products].sort(
+        (a, b) => getProductCreatedAtMs(b) - getProductCreatedAtMs(a),
+      );
     }
 
     if (activeSection === 'Ofertas') {
@@ -716,6 +877,29 @@ export default function App() {
     });
     setSelectedProduct(product);
   };
+
+  const photosFetchedRef = useRef<Set<string>>(new Set());
+
+  // A galeria pesada não vem no catálogo; é buscada só quando o cliente abre o detalhe.
+  useEffect(() => {
+    const id = selectedProduct?.id;
+    if (!id) return;
+    if ((selectedProduct?.photos?.length ?? 0) > 1) return;
+    if (photosFetchedRef.current.has(id)) return;
+    photosFetchedRef.current.add(id);
+    let cancelled = false;
+    fetchProductPhotos(id)
+      .then((photos) => {
+        if (cancelled || photos.length === 0) return;
+        setSelectedProduct((prev) =>
+          prev && prev.id === id ? { ...prev, photos } : prev,
+        );
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedProduct]);
 
   const handleSelectSection = (section: NavSection) => {
     setActiveSection(section);
@@ -1003,7 +1187,7 @@ export default function App() {
   const mainTitle = isSearching
     ? `Resultados para “${searchQuery.trim()}”`
     : activeSection === 'Destaques'
-      ? 'Destaques'
+      ? 'Todos'
       : activeSection === 'Ofertas'
         ? 'Ofertas'
         : activeSection === 'MeusPedidos'
@@ -1014,9 +1198,6 @@ export default function App() {
 
   const isOfertasEmptyContext =
     !isSearching && activeSection === 'Ofertas';
-
-  const showRank =
-    !isSearching && activeSection === 'Destaques';
 
   if (isExtAuthMode) {
     return (
@@ -1130,9 +1311,15 @@ export default function App() {
             <div className="space-y-4 sm:space-y-6">
               {/* Storefront Header + Desktop Search */}
               <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                <h2 className="text-xl sm:text-3xl font-bold tracking-tight text-zinc-900 dark:text-zinc-50 text-balance">
-                  {mainTitle}
-                </h2>
+                <div className="min-w-0">
+                  <h2 className="text-xl sm:text-3xl font-bold tracking-tight text-zinc-900 dark:text-zinc-50 text-balance">
+                    {mainTitle}
+                  </h2>
+                  <p className="mt-1.5 inline-flex items-center gap-1.5 text-sm text-zinc-500 dark:text-zinc-400">
+                    <MapPin className="w-4 h-4 shrink-0" />
+                    <span>Atendemos em Cuiabá e Várzea Grande</span>
+                  </p>
+                </div>
 
                 <div className="hidden lg:block relative w-72 shrink-0">
                   <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -1179,10 +1366,26 @@ export default function App() {
 
               {/* Product Grid or Empty State */}
               {!productsLoaded ? (
-                <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-8 sm:p-12 text-center">
-                  <p className="text-sm text-zinc-500 dark:text-zinc-400">
-                    Carregando catálogo...
-                  </p>
+                <div className="space-y-5">
+                  <div className="flex items-center justify-center gap-2 text-sm font-medium text-zinc-500 dark:text-zinc-400">
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                    <span>Carregando catálogo...</span>
+                  </div>
+                  <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3.5 sm:gap-5">
+                    {Array.from({ length: 8 }).map((_, index) => (
+                      <div
+                        key={index}
+                        className="animate-pulse bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl overflow-hidden"
+                      >
+                        <div className="w-full aspect-[4/3] bg-zinc-100 dark:bg-zinc-800" />
+                        <div className="p-4 space-y-2.5">
+                          <div className="h-3 w-1/3 rounded-full bg-zinc-100 dark:bg-zinc-800" />
+                          <div className="h-4 w-4/5 rounded-full bg-zinc-100 dark:bg-zinc-800" />
+                          <div className="h-5 w-1/2 rounded-full bg-zinc-100 dark:bg-zinc-800" />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               ) : catalogLoadError && displayedProducts.length === 0 ? (
                 <div className="bg-white dark:bg-zinc-900 border border-amber-200 dark:border-amber-900/60 rounded-2xl p-8 sm:p-10 text-center space-y-4">
@@ -1209,12 +1412,11 @@ export default function App() {
                 </div>
               ) : (
                 <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3.5 sm:gap-5">
-                  {displayedProducts.map((product, index) => (
+                  {displayedProducts.map((product) => (
                     <ProductCard
                       key={product.id}
                       product={product}
                       sectionLabel={getCategoryLabel(product.section, categories)}
-                      rank={showRank ? index + 1 : undefined}
                       commission={
                         isAffiliate
                           ? calculateAffiliateCommission(product, pricingSettings)
@@ -1246,9 +1448,38 @@ export default function App() {
         isAffiliate={isAffiliate}
         commission={selectedProductCommission}
         commissionRate={AFFILIATE_COMMISSION_RATE}
+        isOwner={isOwner}
         onSaveOrder={handleSaveOrder}
         onClose={() => setSelectedProduct(null)}
       />
+
+      {/* Janela de boas-vindas: informa a região e espera o cliente clicar em "Ver catálogo" */}
+      {!welcomeDismissed && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-zinc-50/95 dark:bg-zinc-950/95 backdrop-blur-sm px-6">
+          <div className="w-full max-w-sm rounded-3xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xl px-6 py-9 text-center space-y-5">
+            <BrandLogo className="mx-auto" />
+
+            <h2 className="text-xl font-bold tracking-tight text-zinc-900 dark:text-zinc-50">
+              Olá, seja bem-vindo!
+            </h2>
+
+            {productsLoaded ? (
+              <button
+                type="button"
+                onClick={() => setWelcomeDismissed(true)}
+                className="w-full min-h-[48px] rounded-xl bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-sm font-semibold hover:opacity-90 transition-opacity inline-flex items-center justify-center gap-2"
+              >
+                Ver catálogo completo
+              </button>
+            ) : (
+              <div className="w-full min-h-[48px] rounded-xl bg-zinc-100 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400 text-sm font-medium inline-flex items-center justify-center gap-2">
+                <RefreshCw className="w-4 h-4 animate-spin" />
+                Estamos preparando seu catálogo...
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
