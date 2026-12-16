@@ -76,6 +76,8 @@ export interface CustomerOrder {
   notes: string;
   status: OrderStatus;
   createdAtMs: number;
+  affiliateCommission?: number;
+  affiliateCommissionRate?: number;
 }
 
 export interface PricingSettings {

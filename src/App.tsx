@@ -55,7 +55,9 @@ import {
   saveBrowserStats,
 } from './utils/localStats';
 import {
+  AFFILIATE_COMMISSION_RATE,
   calculateAdjustedProductPrices,
+  calculateAffiliateCommission,
   getDiscountPercent,
 } from './utils/pricing';
 import { normalizeProductColors } from './utils/productColors';
@@ -238,6 +240,15 @@ export default function App() {
   const [isAdminDoc, setIsAdminDoc] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
+  const [accountType, setAccountType] = useState<'cliente' | 'afiliado'>(() => {
+    try {
+      return window.localStorage.getItem('criar-studio-account-type') === 'afiliado'
+        ? 'afiliado'
+        : 'cliente';
+    } catch {
+      return 'cliente';
+    }
+  });
 
   // Catalog, categories, orders & Cloudflare DB state
   const [firestoreCategories, setFirestoreCategories] = useState<CategoryItem[]>([]);
@@ -283,6 +294,14 @@ export default function App() {
     }
   }, [theme]);
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('criar-studio-account-type', accountType);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [accountType]);
+
   // Per-browser click & search rankings
   const [browserStats, setBrowserStats] = useState<BrowserStatsMap>(() =>
     loadBrowserStats(),
@@ -294,6 +313,8 @@ export default function App() {
       user.emailVerified &&
       (isAuthorizedOwnerEmail(user.email) || isAdminDoc),
   );
+
+  const isAffiliate = accountType === 'afiliado' && Boolean(user) && !isOwner;
 
   // Auth listener (uses Firebase Auth only — zero Firestore reads on sign-in)
   useEffect(() => {
@@ -676,6 +697,12 @@ export default function App() {
     activeSection,
   ]);
 
+  // Affiliate commission for the currently opened product
+  const selectedProductCommission = useMemo(() => {
+    if (!isAffiliate || !selectedProduct) return null;
+    return calculateAffiliateCommission(selectedProduct, pricingSettings);
+  }, [isAffiliate, selectedProduct, pricingSettings]);
+
   // Handlers
   const handleSelectProduct = (product: Product) => {
     setBrowserStats((prev) => {
@@ -722,6 +749,16 @@ export default function App() {
     }
   };
 
+  const handleClientLogin = async () => {
+    setAccountType('cliente');
+    await handleLogin();
+  };
+
+  const handleAffiliateClick = async () => {
+    setAccountType('afiliado');
+    await handleLogin();
+  };
+
   const handleLogout = async () => {
     await signOut(auth);
     setAdminTab('catalogo');
@@ -754,6 +791,9 @@ export default function App() {
     notes: string;
   }) => {
     if (!user) return;
+    const affiliateCommission = isAffiliate
+      ? calculateAffiliateCommission(orderData.product, pricingSettings)
+      : null;
     const res = await postCloudflareDb<{ order: CustomerOrder }>('create-order', {
       customerName: orderData.customerName || user.displayName || '',
       customerPhone: orderData.customerPhone,
@@ -767,6 +807,8 @@ export default function App() {
       unitPrice: orderData.product.price,
       colorPreference: orderData.colorPreference,
       notes: orderData.notes,
+      affiliateCommission: affiliateCommission ?? 0,
+      affiliateCommissionRate: isAffiliate ? AFFILIATE_COMMISSION_RATE : 0,
     });
     setOrders((prev) => [res.order, ...prev]);
   };
@@ -998,12 +1040,14 @@ export default function App() {
         sectionCounts={sectionCounts}
         ordersCount={orders.length}
         isOwner={isOwner}
+        isAffiliate={isAffiliate}
         isManagingCategories={isOwner && adminTab === 'secoes'}
         userEmail={user?.email || null}
         userName={userProfile?.displayName || user?.displayName || null}
         userPhotoUrl={user?.photoURL || null}
         authError={authError}
-        onLoginClick={handleLogin}
+        onLoginClick={handleClientLogin}
+        onAffiliateClick={handleAffiliateClick}
         onLogoutClick={handleLogout}
         theme={theme}
         onToggleTheme={() =>
@@ -1171,6 +1215,12 @@ export default function App() {
                       product={product}
                       sectionLabel={getCategoryLabel(product.section, categories)}
                       rank={showRank ? index + 1 : undefined}
+                      commission={
+                        isAffiliate
+                          ? calculateAffiliateCommission(product, pricingSettings)
+                          : null
+                      }
+                      commissionRate={AFFILIATE_COMMISSION_RATE}
                       onSelect={handleSelectProduct}
                     />
                   ))}
@@ -1193,6 +1243,9 @@ export default function App() {
         categories={categories}
         userProfile={userProfile}
         isSignedIn={Boolean(user)}
+        isAffiliate={isAffiliate}
+        commission={selectedProductCommission}
+        commissionRate={AFFILIATE_COMMISSION_RATE}
         onSaveOrder={handleSaveOrder}
         onClose={() => setSelectedProduct(null)}
       />

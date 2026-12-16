@@ -25,6 +25,9 @@ interface ProductDetailModalProps {
   categories: CategoryItem[];
   userProfile: UserProfile | null;
   isSignedIn: boolean;
+  isAffiliate?: boolean;
+  commission?: number | null;
+  commissionRate?: number;
   onSaveOrder: (orderData: {
     product: Product;
     quantity: number;
@@ -42,6 +45,9 @@ export function ProductDetailModal({
   categories,
   userProfile,
   isSignedIn,
+  isAffiliate = false,
+  commission = null,
+  commissionRate = 0.5,
   onSaveOrder,
   onClose,
 }: ProductDetailModalProps) {
@@ -107,6 +113,13 @@ export function ProductDetailModal({
     ];
     if (product.makerWorldUrl) {
       lines.push(`Link do produto: ${product.makerWorldUrl}`);
+    }
+    if (isAffiliate && commission !== null && commission > 0) {
+      lines.push(
+        `Sou afiliado. Minha comissão neste pedido: ${formatBRL(commission)} (${Math.round(
+          commissionRate * 100,
+        )}% da lucratividade).`,
+      );
     }
     return lines.join('\n');
   };
@@ -346,6 +359,16 @@ export function ProductDetailModal({
         </div>
 
         <div className="px-5 pt-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:p-5 border-t border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 shrink-0">
+          {isAffiliate && commission !== null && commission > 0 && (
+            <div className="mb-3 flex items-center justify-between gap-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/50 px-3.5 py-2.5">
+              <span className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
+                Sua comissão de afiliado
+              </span>
+              <span className="font-mono-num text-sm font-bold text-emerald-700 dark:text-emerald-400">
+                {formatBRL(commission)} · {Math.round(commissionRate * 100)}%
+              </span>
+            </div>
+          )}
           <a
             href={buildWhatsappUrl()}
             target="_blank"

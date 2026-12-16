@@ -63,6 +63,8 @@ export interface DbOrder {
   notes: string;
   status: OrderStatus;
   createdAtMs: number;
+  affiliateCommission?: number;
+  affiliateCommissionRate?: number;
 }
 
 export interface DbUserProfile {
@@ -357,6 +359,8 @@ async function ensureD1Schema(): Promise<void> {
       color_preference TEXT NOT NULL DEFAULT '',
       notes TEXT NOT NULL DEFAULT '',
       status TEXT NOT NULL DEFAULT 'Enviado no WhatsApp',
+      affiliate_commission REAL NOT NULL DEFAULT 0,
+      affiliate_commission_rate REAL NOT NULL DEFAULT 0,
       created_at_ms INTEGER NOT NULL DEFAULT 0,
       updated_at INTEGER NOT NULL DEFAULT 0
     )`,
@@ -380,6 +384,18 @@ async function ensureD1Schema(): Promise<void> {
 
   await executeD1Raw(statements.join('; '));
   schemaReadyForDbId = cfg.databaseId;
+
+  // Additive column migrations for databases created before these fields existed
+  for (const alter of [
+    `ALTER TABLE orders ADD COLUMN affiliate_commission REAL NOT NULL DEFAULT 0`,
+    `ALTER TABLE orders ADD COLUMN affiliate_commission_rate REAL NOT NULL DEFAULT 0`,
+  ]) {
+    try {
+      await executeD1Raw(alter);
+    } catch {
+      // Column already exists — ignore
+    }
+  }
 
   // One-time additive import of any items saved in R2 before D1 was connected
   try {
@@ -525,6 +541,8 @@ function parseD1OrderRow(row: Record<string, unknown>): DbOrder {
     notes: String(row.notes || ''),
     status: VALID_ORDER_STATUSES.has(statusRaw) ? statusRaw : 'Enviado no WhatsApp',
     createdAtMs: Number(row.created_at_ms) || Date.now(),
+    affiliateCommission: Number(row.affiliate_commission) || 0,
+    affiliateCommissionRate: Number(row.affiliate_commission_rate) || 0,
   };
 }
 
@@ -614,19 +632,17 @@ export async function getUserSnapshotData(user: {
         }
       : null;
 
-    let pricing: DbPricingSettings | undefined;
-    if (user.isAdmin) {
-      const pricingRows = await d1Query<{ value_json?: string }>(
-        `SELECT value_json FROM settings WHERE key = ? LIMIT 1`,
-        ['pricing'],
-      );
-      if (pricingRows[0]?.value_json) {
-        try {
-          pricing = normalizePricing(JSON.parse(pricingRows[0].value_json));
-        } catch {
-          pricing = { ...DEFAULT_PRICING_SETTINGS };
-        }
-      } else {
+    // Pricing is returned to every authenticated user so affiliate commission
+    // (50% of profitability) can be computed accurately on the client.
+    let pricing: DbPricingSettings = { ...DEFAULT_PRICING_SETTINGS };
+    const pricingRows = await d1Query<{ value_json?: string }>(
+      `SELECT value_json FROM settings WHERE key = ? LIMIT 1`,
+      ['pricing'],
+    );
+    if (pricingRows[0]?.value_json) {
+      try {
+        pricing = normalizePricing(JSON.parse(pricingRows[0].value_json));
+      } catch {
         pricing = { ...DEFAULT_PRICING_SETTINGS };
       }
     }
@@ -635,7 +651,7 @@ export async function getUserSnapshotData(user: {
       ...pub,
       orders: sortOrders(orderRows.map(parseD1OrderRow)),
       profile,
-      ...(pricing ? { pricing } : {}),
+      pricing,
     };
   }
 
@@ -648,7 +664,7 @@ export async function getUserSnapshotData(user: {
     ...pub,
     orders,
     profile: profile ? { ...profile, role: user.isAdmin ? 'admin' : 'cliente' } : null,
-    ...(user.isAdmin ? { pricing: state.pricing } : {}),
+    pricing: state.pricing,
   };
 }
 
@@ -1081,6 +1097,12 @@ export async function createOrderInDb(
   const quantity = Math.min(99, Math.max(1, Math.round(Number(data.quantity) || 1)));
   const unitPrice = Math.max(0.01, Math.round((Number(data.unitPrice) || 0) * 100) / 100);
   const totalPrice = Math.round(unitPrice * quantity * 100) / 100;
+  const affiliateCommission =
+    Math.round(Math.max(0, Number(data.affiliateCommission) || 0) * 100) / 100;
+  const affiliateCommissionRate = Math.max(
+    0,
+    Math.min(1, Number(data.affiliateCommissionRate) || 0),
+  );
   const now = Date.now();
 
   const order: DbOrder = {
@@ -1102,6 +1124,8 @@ export async function createOrderInDb(
     notes: String(data.notes || '').trim().slice(0, 500),
     status: 'Enviado no WhatsApp',
     createdAtMs: now,
+    affiliateCommission,
+    affiliateCommissionRate,
   };
 
   if (getActiveDbBackend() === 'd1') {
@@ -1110,8 +1134,8 @@ export async function createOrderInDb(
         id, customer_id, customer_email, customer_name, customer_phone, customer_address,
         product_id, product_name, product_photo, product_emoji, material,
         quantity, unit_price, total_price, color_preference, notes, status,
-        created_at_ms, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        affiliate_commission, affiliate_commission_rate, created_at_ms, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         order.id,
         order.customerId,
@@ -1130,6 +1154,8 @@ export async function createOrderInDb(
         order.colorPreference,
         order.notes,
         order.status,
+        affiliateCommission,
+        affiliateCommissionRate,
         order.createdAtMs,
         now,
       ],
@@ -1253,8 +1279,8 @@ async function mergeLegacyIntoD1(input: {
         id, customer_id, customer_email, customer_name, customer_phone, customer_address,
         product_id, product_name, product_photo, product_emoji, material,
         quantity, unit_price, total_price, color_preference, notes, status,
-        created_at_ms, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        affiliate_commission, affiliate_commission_rate, created_at_ms, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         id,
         String(o.customerId || ''),
@@ -1273,6 +1299,8 @@ async function mergeLegacyIntoD1(input: {
         String(o.colorPreference || '').slice(0, 120),
         String(o.notes || '').slice(0, 500),
         VALID_ORDER_STATUSES.has(o.status) ? o.status : 'Enviado no WhatsApp',
+        Math.max(0, Number(o.affiliateCommission) || 0),
+        Math.max(0, Number(o.affiliateCommissionRate) || 0),
         Number(o.createdAtMs) || now,
         now,
       ],
@@ -1383,6 +1411,8 @@ export async function mergeLegacyCatalogInDb(input: {
           notes: String(o.notes || '').slice(0, 500),
           status: VALID_ORDER_STATUSES.has(st) ? st : 'Enviado no WhatsApp',
           createdAtMs: Number(o.createdAtMs) || Date.now(),
+          affiliateCommission: Math.max(0, Number(o.affiliateCommission) || 0),
+          affiliateCommissionRate: Math.max(0, Number(o.affiliateCommissionRate) || 0),
         };
       })
     : [];

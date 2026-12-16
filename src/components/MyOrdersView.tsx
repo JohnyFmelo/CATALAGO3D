@@ -84,6 +84,13 @@ export function MyOrdersView({
       `• *Quantidade:* ${order.quantity}`,
       `• *Total:* ${formatBRL(order.totalPrice)}`,
     ];
+    if ((order.affiliateCommission ?? 0) > 0) {
+      lines.push(
+        `• *Comissão afiliado:* ${formatBRL(order.affiliateCommission || 0)} (${Math.round(
+          (order.affiliateCommissionRate ?? 0.5) * 100,
+        )}%)`,
+      );
+    }
     if (order.colorPreference) {
       lines.push(`• *Cor / acabamento:* ${order.colorPreference}`);
     }
@@ -245,6 +252,12 @@ export function MyOrdersView({
                       </strong>{' '}
                       · {order.material}
                     </p>
+                    {(order.affiliateCommission ?? 0) > 0 && (
+                      <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 font-mono-num">
+                        Comissão afiliado: {formatBRL(order.affiliateCommission || 0)} ·{' '}
+                        {Math.round((order.affiliateCommissionRate ?? 0.5) * 100)}%
+                      </p>
+                    )}
                     {(order.colorPreference || order.notes) && (
                       <p className="text-xs text-zinc-500 dark:text-zinc-400">
                         {[

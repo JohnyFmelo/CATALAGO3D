@@ -11,6 +11,7 @@ import {
   Sun,
   Tag,
   User as UserIcon,
+  Users,
   X,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -27,12 +28,14 @@ interface SidebarNavProps {
   sectionCounts: Record<string, number>;
   ordersCount: number;
   isOwner: boolean;
+  isAffiliate?: boolean;
   isManagingCategories?: boolean;
   userEmail: string | null;
   userName: string | null;
   userPhotoUrl?: string | null;
   authError: string | null;
   onLoginClick: () => void;
+  onAffiliateClick: () => void;
   onLogoutClick: () => void;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
@@ -48,12 +51,14 @@ export function SidebarNav({
   sectionCounts,
   ordersCount,
   isOwner,
+  isAffiliate = false,
   isManagingCategories = false,
   userEmail,
   userName,
   userPhotoUrl = null,
   authError,
   onLoginClick,
+  onAffiliateClick,
   onLogoutClick,
   theme,
   onToggleTheme,
@@ -341,7 +346,7 @@ export function SidebarNav({
                   {userName || userEmail}
                 </p>
                 <p className="text-[11px] font-medium text-zinc-600 dark:text-zinc-300 truncate leading-tight">
-                  {isOwner ? 'Administrador' : 'Cliente'}
+                  {isOwner ? 'Administrador' : isAffiliate ? 'Afiliado' : 'Cliente'}
                 </p>
                 <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate leading-tight">
                   {userEmail}
@@ -362,17 +367,30 @@ export function SidebarNav({
             </button>
           </div>
         ) : (
-          <button
-            type="button"
-            onClick={() => {
-              onLoginClick();
-              setDrawerOpen(false);
-            }}
-            className="w-full min-h-[44px] px-3 py-2.5 rounded-xl text-sm font-medium text-zinc-900 dark:text-zinc-100 border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/80 hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center justify-center gap-2 transition-colors"
-          >
-            <LogIn className="w-4 h-4" />
-            <span>Entrar</span>
-          </button>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                onLoginClick();
+                setDrawerOpen(false);
+              }}
+              className="min-h-[44px] px-2 py-2.5 rounded-xl text-sm font-medium text-zinc-900 dark:text-zinc-100 border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/80 hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center justify-center gap-2 transition-colors"
+            >
+              <LogIn className="w-4 h-4 shrink-0" />
+              <span>Entrar</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onAffiliateClick();
+                setDrawerOpen(false);
+              }}
+              className="min-h-[44px] px-2 py-2.5 rounded-xl text-xs font-semibold text-white dark:text-zinc-900 bg-zinc-900 dark:bg-zinc-100 hover:opacity-90 flex items-center justify-center gap-1.5 transition-opacity"
+            >
+              <Users className="w-4 h-4 shrink-0" />
+              <span className="truncate">Seja afiliado</span>
+            </button>
+          </div>
         )}
         </div>
       </div>

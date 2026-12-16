@@ -131,6 +131,8 @@ export function calculateSuggestedPrice(
   };
 }
 
+export const AFFILIATE_COMMISSION_RATE = 0.5;
+
 export interface ProductProfitability {
   cost: number;
   profit: number;
@@ -166,6 +168,24 @@ export function calculateProductProfitability(
     marginPercent,
     markupPercent,
   };
+}
+
+export function calculateAffiliateCommission(
+  product: Pick<Product, 'hours' | 'grams' | 'material' | 'price'>,
+  settings: PricingSettings,
+  rate: number = AFFILIATE_COMMISSION_RATE,
+): number | null {
+  const profitability = calculateProductProfitability(
+    {
+      hours: product.hours,
+      grams: product.grams,
+      material: product.material,
+      price: product.price,
+    },
+    settings,
+  );
+  if (!profitability || profitability.profit <= 0) return null;
+  return Math.round(profitability.profit * rate * 100) / 100;
 }
 
 export function calculateAdjustedProductPrices(

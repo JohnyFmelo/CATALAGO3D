@@ -10,6 +10,8 @@ interface ProductCardProps {
   product: Product;
   sectionLabel: string;
   rank?: number;
+  commission?: number | null;
+  commissionRate?: number;
   onSelect: (product: Product) => void;
 }
 
@@ -17,6 +19,8 @@ export function ProductCard({
   product,
   sectionLabel,
   rank,
+  commission = null,
+  commissionRate = 0.5,
   onSelect,
 }: ProductCardProps) {
   const discount = getDiscountPercent(product.price, product.oldPrice);
@@ -102,6 +106,17 @@ export function ProductCard({
             </div>
           )}
         </div>
+
+        {commission !== null && commission > 0 && (
+          <div className="flex items-center justify-between gap-2 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 px-2.5 py-1.5">
+            <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+              Comissão afiliado
+            </span>
+            <span className="font-mono-num text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+              {formatBRL(commission)} · {Math.round(commissionRate * 100)}%
+            </span>
+          </div>
+        )}
       </div>
     </button>
   );
