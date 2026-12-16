@@ -11,7 +11,6 @@ interface ProductCardProps {
   sectionLabel: string;
   rank?: number;
   commission?: number | null;
-  commissionRate?: number;
   onSelect: (product: Product) => void;
 }
 
@@ -20,13 +19,17 @@ export function ProductCard({
   sectionLabel,
   rank,
   commission = null,
-  commissionRate = 0.5,
   onSelect,
 }: ProductCardProps) {
   const discount = getDiscountPercent(product.price, product.oldPrice);
   const colors = normalizeProductColors(product.colors);
   const visibleColors = colors.slice(0, 5);
   const extraColorsCount = colors.length - visibleColors.length;
+  // Percentual da comissão sobre o preço cheio do produto (ex.: 48,57 / 179,00 ≈ 27%).
+  const commissionPercentOfPrice =
+    commission !== null && commission > 0 && product.price > 0
+      ? Math.round((commission / product.price) * 100)
+      : null;
 
   return (
     <button
@@ -113,7 +116,10 @@ export function ProductCard({
               Comissão afiliado
             </span>
             <span className="font-mono-num text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
-              {formatBRL(commission)} · {Math.round(commissionRate * 100)}%
+              {formatBRL(commission)}
+              {commissionPercentOfPrice !== null
+                ? ` · ${commissionPercentOfPrice}%`
+                : ''}
             </span>
           </div>
         )}

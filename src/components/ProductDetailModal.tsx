@@ -36,6 +36,7 @@ interface ProductDetailModalProps {
   isAffiliate?: boolean;
   commission?: number | null;
   commissionRate?: number;
+  affiliateRef?: string | null;
   isOwner?: boolean;
   onSaveOrder: (orderData: {
     product: Product;
@@ -57,6 +58,7 @@ export function ProductDetailModal({
   isAffiliate = false,
   commission = null,
   commissionRate = 0.5,
+  affiliateRef = null,
   isOwner = false,
   onSaveOrder,
   onClose,
@@ -211,14 +213,49 @@ export function ProductDetailModal({
         )}% da lucratividade).`,
       );
     }
+    if (affiliateRef) {
+      lines.push('Pedido recebido pelo seu link de afiliado.');
+    }
     return lines.join('\n');
   };
 
   const buildWhatsappUrl = () => {
+    // Quando o visitante chega por um link de afiliado (?ref=), o pedido é
+    // enviado para o WhatsApp do afiliado; caso contrário, para o contato do anúncio.
     const whatsappNumber =
+      (affiliateRef && affiliateRef.length >= 10 ? affiliateRef : '') ||
       (product.contactKey && WHATSAPP_NUMBERS_BY_CONTACT[product.contactKey]) ||
       DEFAULT_WHATSAPP_NUMBER;
     return `https://wa.me/${whatsappNumber}?text=${encodeURIComponent(buildWhatsappMessage())}`;
+  };
+
+  // Link de venda do afiliado (ele compartilha para um cliente comprar)
+  const affiliateShareUrl = (() => {
+    const digits = (userProfile?.phone || '').replace(/\D/g, '');
+    if (!isAffiliate || digits.length < 10) return '';
+    return `${window.location.origin}/?ref=${digits}&produto=${product.id}`;
+  })();
+
+  const handleShareAffiliateProduct = async () => {
+    if (!affiliateShareUrl) return;
+    if (typeof navigator !== 'undefined' && navigator.share) {
+      try {
+        await navigator.share({
+          title: product.name,
+          text: `${product.name} - ${unitPriceFormatted}`,
+          url: affiliateShareUrl,
+        });
+        return;
+      } catch {
+        // Compartilhamento cancelado ou indisponível: tenta copiar o link.
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(affiliateShareUrl);
+      setShareNotice('Link de venda copiado.');
+    } catch {
+      setShareNotice('Não foi possível copiar o link.');
+    }
   };
 
   const downloadMainPhoto = () => {
@@ -493,9 +530,22 @@ export function ProductDetailModal({
                 Sua comissão de afiliado
               </span>
               <span className="font-mono-num text-sm font-bold text-emerald-700 dark:text-emerald-400">
-                {formatBRL(commission)} · {Math.round(commissionRate * 100)}%
+                {formatBRL(commission)}
+                {product.price > 0
+                  ? ` · ${Math.round((commission / product.price) * 100)}%`
+                  : ''}
               </span>
             </div>
+          )}
+          {affiliateShareUrl && (
+            <button
+              type="button"
+              onClick={() => void handleShareAffiliateProduct()}
+              className="mb-3 w-full min-h-[44px] rounded-xl border border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400 bg-white dark:bg-zinc-900 text-sm font-semibold hover:bg-emerald-50 dark:hover:bg-emerald-950/30 inline-flex items-center justify-center gap-2 transition-colors"
+            >
+              <Share2 className="w-4 h-4" />
+              <span>Compartilhar para vender</span>
+            </button>
           )}
           <a
             href={buildWhatsappUrl()}

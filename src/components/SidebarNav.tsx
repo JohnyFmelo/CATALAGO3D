@@ -6,6 +6,7 @@ import {
   Moon,
   Package,
   Search,
+  Share2,
   ShieldCheck,
   Sparkles,
   Sun,
@@ -29,6 +30,8 @@ interface SidebarNavProps {
   ordersCount: number;
   isOwner: boolean;
   isAffiliate?: boolean;
+  affiliateWhatsApp?: string | null;
+  onRegisterAffiliatePhone?: () => void;
   isManagingCategories?: boolean;
   userEmail: string | null;
   userName: string | null;
@@ -52,6 +55,8 @@ export function SidebarNav({
   ordersCount,
   isOwner,
   isAffiliate = false,
+  affiliateWhatsApp = null,
+  onRegisterAffiliatePhone,
   isManagingCategories = false,
   userEmail,
   userName,
@@ -68,6 +73,7 @@ export function SidebarNav({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [photoError, setPhotoError] = useState(false);
+  const [copyNotice, setCopyNotice] = useState('');
   const mobileSearchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -115,6 +121,33 @@ export function SidebarNav({
     onSelectSection(section);
     setDrawerOpen(false);
     setMobileSearchOpen(false);
+  };
+
+  const catalogShareUrl =
+    affiliateWhatsApp && typeof window !== 'undefined'
+      ? `${window.location.origin}/?ref=${affiliateWhatsApp}`
+      : '';
+
+  const handleShareCatalog = async () => {
+    if (!catalogShareUrl) return;
+    if (typeof navigator !== 'undefined' && navigator.share) {
+      try {
+        await navigator.share({
+          title: 'Criar Studio 3D',
+          text: 'Confira o catálogo da Criar Studio 3D:',
+          url: catalogShareUrl,
+        });
+        return;
+      } catch {
+        // Compartilhamento cancelado ou indisponível: tenta copiar o link.
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(catalogShareUrl);
+      setCopyNotice('Link do catálogo copiado.');
+    } catch {
+      setCopyNotice('Não foi possível copiar o link.');
+    }
   };
 
   const renderSidebarContent = (showClose: boolean) => (
@@ -395,6 +428,68 @@ export function SidebarNav({
               <Users className="w-4 h-4 shrink-0" />
               <span className="truncate">Seja afiliado</span>
             </button>
+          </div>
+        )}
+
+        {isAffiliate && (
+          <div className="p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200/80 dark:border-emerald-900/50 space-y-2.5">
+            <div className="flex items-center gap-2">
+              <Users className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <span className="text-[13px] font-semibold text-emerald-800 dark:text-emerald-300">
+                Painel do afiliado
+              </span>
+            </div>
+
+            {affiliateWhatsApp ? (
+              <>
+                <p className="text-[11px] text-emerald-700/90 dark:text-emerald-400/90 leading-relaxed">
+                  Seus pedidos chegam no WhatsApp{' '}
+                  <span className="font-semibold">{affiliateWhatsApp}</span>.
+                  Encaminhe para a produção.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void handleShareCatalog()}
+                  className="w-full min-h-[40px] px-3 py-2 rounded-lg text-xs font-semibold text-white dark:text-emerald-950 bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-400 dark:hover:bg-emerald-300 flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  <span>Compartilhar catálogo</span>
+                </button>
+                {copyNotice && (
+                  <p className="text-[11px] text-emerald-700 dark:text-emerald-400">
+                    {copyNotice}
+                  </p>
+                )}
+                <p className="text-[11px] text-emerald-700/80 dark:text-emerald-400/80 leading-relaxed">
+                  Para vender um produto, abra o anúncio e toque em "Compartilhar
+                  para vender".
+                </p>
+                {onRegisterAffiliatePhone && (
+                  <button
+                    type="button"
+                    onClick={onRegisterAffiliatePhone}
+                    className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400 underline underline-offset-2"
+                  >
+                    Alterar meu WhatsApp
+                  </button>
+                )}
+              </>
+            ) : (
+              <>
+                <p className="text-[11px] text-emerald-700/90 dark:text-emerald-400/90 leading-relaxed">
+                  Cadastre seu WhatsApp para começar a receber os pedidos dos seus
+                  links.
+                </p>
+                <button
+                  type="button"
+                  onClick={onRegisterAffiliatePhone}
+                  className="w-full min-h-[40px] px-3 py-2 rounded-lg text-xs font-semibold text-white dark:text-emerald-950 bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-400 dark:hover:bg-emerald-300 flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  <span>Cadastrar WhatsApp</span>
+                </button>
+              </>
+            )}
           </div>
         )}
         </div>

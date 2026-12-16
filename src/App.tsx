@@ -14,7 +14,7 @@ import {
   limit,
   query,
 } from 'firebase/firestore';
-import { MapPin, RefreshCw, Search, X } from 'lucide-react';
+import { MapPin, RefreshCw, Search, Users, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import firebaseConfig from '../firebase-applet-config.json';
 import { AdminCategoriesView } from './components/AdminCategoriesView';
@@ -285,11 +285,29 @@ export default function App() {
     }
   });
 
+  // Parâmetros de link compartilhado pelo afiliado: ?ref=<whatsapp> e ?produto=<id>
+  const [affiliateRef] = useState(() => {
+    if (typeof window === 'undefined') return '';
+    return (new URLSearchParams(window.location.search).get('ref') || '').replace(/\D/g, '');
+  });
+  const [deepLinkProductId] = useState(() => {
+    if (typeof window === 'undefined') return '';
+    return new URLSearchParams(window.location.search).get('produto') || '';
+  });
+
+  // Cadastro obrigatório do WhatsApp do afiliado
+  const [affiliateGateDismissed, setAffiliateGateDismissed] = useState(false);
+  const [affiliatePhoneDraft, setAffiliatePhoneDraft] = useState('');
+  const [affiliatePhoneSaving, setAffiliatePhoneSaving] = useState(false);
+  const [affiliatePhoneError, setAffiliatePhoneError] = useState<string | null>(null);
+
   // Catalog, categories, orders & Cloudflare DB state
   const [firestoreCategories, setFirestoreCategories] = useState<CategoryItem[]>([]);
   const [firestoreProducts, setFirestoreProducts] = useState<Product[]>([]);
   const [productsLoaded, setProductsLoaded] = useState(false);
-  const [welcomeDismissed, setWelcomeDismissed] = useState(false);
+  const [welcomeDismissed, setWelcomeDismissed] = useState(
+    () => Boolean(deepLinkProductId || affiliateRef),
+  );
   const [catalogLoadError, setCatalogLoadError] = useState<string | null>(null);
   const [catalogSyncing, setCatalogSyncing] = useState(false);
   const [firestoreLegacyMerged, setFirestoreLegacyMerged] = useState(true);
@@ -351,6 +369,20 @@ export default function App() {
   );
 
   const isAffiliate = accountType === 'afiliado' && Boolean(user) && !isOwner;
+
+  const affiliateWhatsApp = (userProfile?.phone || '').replace(/\D/g, '');
+  const showAffiliateGate =
+    isAffiliate &&
+    Boolean(userProfile) &&
+    affiliateWhatsApp.length < 10 &&
+    !affiliateGateDismissed;
+
+  // Abre o produto do anúncio quando o visitante chega por um link compartilhado (?produto=)
+  useEffect(() => {
+    if (!deepLinkProductId || selectedProduct) return;
+    const found = firestoreProducts.find((p) => p.id === deepLinkProductId);
+    if (found) setSelectedProduct(found);
+  }, [deepLinkProductId, firestoreProducts, selectedProduct]);
 
   // Auth listener (uses Firebase Auth only — zero Firestore reads on sign-in)
   useEffect(() => {
@@ -965,6 +997,31 @@ export default function App() {
     setUserProfile(res.profile);
   };
 
+  const handleSaveAffiliatePhone = async () => {
+    const digits = affiliatePhoneDraft.replace(/\D/g, '');
+    if (digits.length < 10) {
+      setAffiliatePhoneError('Informe um WhatsApp válido com DDD.');
+      return;
+    }
+    setAffiliatePhoneSaving(true);
+    setAffiliatePhoneError(null);
+    try {
+      await handleSaveProfile({
+        displayName: userProfile?.displayName || user?.displayName || '',
+        phone: digits,
+        address: userProfile?.address || '',
+      });
+      setAffiliateGateDismissed(true);
+      setAffiliatePhoneDraft('');
+    } catch (err) {
+      setAffiliatePhoneError(
+        err instanceof Error ? err.message : 'Não foi possível salvar seu WhatsApp.',
+      );
+    } finally {
+      setAffiliatePhoneSaving(false);
+    }
+  };
+
   const handleSaveOrder = async (orderData: {
     product: Product;
     quantity: number;
@@ -1222,6 +1279,8 @@ export default function App() {
         ordersCount={orders.length}
         isOwner={isOwner}
         isAffiliate={isAffiliate}
+        affiliateWhatsApp={affiliateWhatsApp || null}
+        onRegisterAffiliatePhone={() => setAffiliateGateDismissed(false)}
         isManagingCategories={isOwner && adminTab === 'secoes'}
         userEmail={user?.email || null}
         userName={userProfile?.displayName || user?.displayName || null}
@@ -1422,7 +1481,6 @@ export default function App() {
                           ? calculateAffiliateCommission(product, pricingSettings)
                           : null
                       }
-                      commissionRate={AFFILIATE_COMMISSION_RATE}
                       onSelect={handleSelectProduct}
                     />
                   ))}
@@ -1448,10 +1506,75 @@ export default function App() {
         isAffiliate={isAffiliate}
         commission={selectedProductCommission}
         commissionRate={AFFILIATE_COMMISSION_RATE}
+        affiliateRef={affiliateRef || null}
         isOwner={isOwner}
         onSaveOrder={handleSaveOrder}
         onClose={() => setSelectedProduct(null)}
       />
+
+      {/* Cadastro obrigatório do WhatsApp do afiliado */}
+      {showAffiliateGate && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-zinc-50/95 dark:bg-zinc-950/95 backdrop-blur-sm px-6">
+          <div className="w-full max-w-sm rounded-3xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xl px-6 py-8 text-center space-y-5">
+            <div className="space-y-2">
+              <div className="mx-auto w-12 h-12 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 flex items-center justify-center">
+                <Users className="w-6 h-6 text-emerald-600 dark:text-emerald-400" />
+              </div>
+              <h2 className="text-lg font-bold text-zinc-900 dark:text-zinc-50">
+                Cadastre seu WhatsApp
+              </h2>
+              <p className="text-sm text-zinc-500 dark:text-zinc-400 leading-relaxed">
+                É por ele que você recebe os pedidos dos clientes que usarem os
+                seus links. Depois é só encaminhar para a produção.
+              </p>
+            </div>
+
+            <div className="space-y-2 text-left">
+              <label
+                htmlFor="affiliate-phone"
+                className="text-xs font-medium text-zinc-700 dark:text-zinc-300"
+              >
+                WhatsApp (com DDD)
+              </label>
+              <input
+                id="affiliate-phone"
+                type="tel"
+                inputMode="tel"
+                placeholder="65 99999-9999"
+                value={affiliatePhoneDraft}
+                onChange={(e) => {
+                  setAffiliatePhoneDraft(e.target.value);
+                  setAffiliatePhoneError(null);
+                }}
+                className="w-full min-h-[44px] px-3.5 rounded-xl bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-sm text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-zinc-900 dark:focus:ring-zinc-100"
+              />
+              {affiliatePhoneError && (
+                <p className="text-xs text-rose-600 dark:text-rose-400">
+                  {affiliatePhoneError}
+                </p>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => void handleSaveAffiliatePhone()}
+                disabled={affiliatePhoneSaving}
+                className="w-full min-h-[48px] rounded-xl bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-sm font-semibold hover:opacity-90 disabled:opacity-60 transition-opacity inline-flex items-center justify-center gap-2"
+              >
+                {affiliatePhoneSaving ? 'Salvando...' : 'Salvar WhatsApp'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setAffiliateGateDismissed(true)}
+                className="w-full min-h-[40px] rounded-xl text-xs font-medium text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors"
+              >
+                Agora não
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Janela de boas-vindas: informa a região e espera o cliente clicar em "Ver catálogo" */}
       {!welcomeDismissed && (
